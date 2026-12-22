@@ -28,10 +28,10 @@ function guardSettings(home: string): Settings {
   try {
     const settings: unknown = JSON.parse(readFileSync(file, "utf8"));
     if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error("it is not a JSON object");
-    const { "guards.person": person, "guards.owners": owners, "guards.main-push-repos": mainPushRepos, "guards.allow-rules": allowRules } = settings as Record<string, unknown>;
+    const { "guards.person": person, "guards.owners": owners, "guards.main-push-repos": mainPushRepos, "guards.allow-rules": allowRules, "guards.workflow-off-repos": exclusions } = settings as Record<string, unknown>;
     if (owners !== undefined && owners !== null && typeof owners !== "string") throw new Error("guards.owners is not text");
     if (mainPushRepos !== undefined && mainPushRepos !== null && typeof mainPushRepos !== "string") throw new Error("guards.main-push-repos is not text");
-    return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, owners: ownerList(owners), mainPushRepos: repoList(mainPushRepos), allowRules: allowRuleList(allowRules), hasExclusions: Boolean(settings["guards.workflow-off-repos"]) };
+    return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, owners: ownerList(owners), mainPushRepos: repoList(mainPushRepos), allowRules: allowRuleList(allowRules), hasExclusions: typeof exclusions === "string" && exclusions.length > 0 };
   } catch (error) {
     return { person: fallbackPerson, owners: null, mainPushRepos: new Set(), allowRules: new Set(), unreadable: `${file} (${error instanceof Error ? error.message : String(error)})` };
   }
