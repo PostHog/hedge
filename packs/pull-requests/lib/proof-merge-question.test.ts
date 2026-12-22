@@ -149,6 +149,17 @@ test("a thread granted mode full itself prints no merge question", async () => {
   expect(gate.output).not.toContain("merge question");
 });
 
+test("a repository in guards.merge-word-repos prints the merge question in a thread granted mode full, until this thread answered it", async () => {
+  const { pr, head } = await withoutGaps();
+  inMode(pr, "full");
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "guards.merge-word-repos": "example/*" });
+  const asked = `merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`;
+  expect(afterCard((await pr.hedge("gate")).output)).toEqual([asked]);
+  pr.choose("Merge", mergeCardQuestion(ref, head));
+  expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
+  expect(afterCard((await pr.hedge("gate")).output)).toEqual([]);
+});
+
 test("a dream PR under an inherited mode full still prints the merge question, and a plain PR under it prints none", async () => {
   const { pr, head } = await withoutGaps();
   underInheritedFull(pr);

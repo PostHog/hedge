@@ -8,7 +8,7 @@ import { NoMode, t3Threads, type Mode, type ReadThreads } from "../../pull-reque
 import { normalized, t3ThreadWords } from "../../pull-requests/lib/proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { isRoundCardFor, namedPrs, onePr } from "../../pull-requests/lib/pr-card.ts";
-import { agentGap, cardLayers, mergeCardOf, directNeed, mergePrompt, exactQuestion, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, keptOpen, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
+import { agentGap, answerNeed, cardLayers, mergeCardOf, directNeed, mergePrompt, exactQuestion, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, keptOpen, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, wordReposSetting, type AnswerNeed, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
 import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "../../base/lib/shell-words.ts";
@@ -448,12 +448,45 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
 }
 
+const aloneReason = "Hedge blocked this enqueue. Submit the queue command on its own so the head and the comment cannot change within the call.";
+const threadReason = (person: string) => `Hedge blocked this merge: T3CODE_THREAD_ID is not set, so the merge gate cannot tell which thread merges, or which grant or merge card counts. Merge from a T3 thread, or ask ${person} to merge.`;
+
+function cardSteps(layer: Layer, person: string) {
+  const ref = `${layer.repository}#${layer.pr}`;
+  const record = `\`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${layer.head}: merge card'\``;
+  return `If ${person} already answered the merge card for ${ref} at ${layer.head} in this thread, record that answer with ${record} and merge again; never ask them twice. Otherwise ask them on a merge card with the question "${mergePrompt(layer, layer.head)}", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, with ${record}.`;
+}
+
+function holdText(need: Extract<AnswerNeed, { hold: string }>, layer: Layer, person: string) {
+  const ref = `${layer.repository}#${layer.pr}`;
+  return need.why === "unread-hold" ? `${person}'s "${keepOpenChoice}" for ${ref} (${need.hold}) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger, then ask again.`
+    : `${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that.`;
+}
+
+const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head. No mode or grant replaces it.`;
+
+async function answersRisk(targets: MergeTarget[], io: GateIO, decisions: DecisionState[], person: string): Promise<string | undefined> {
+  if (!io.needsAnswer) return;
+  for (const target of targets) {
+    const current = (await io.pull(target.repository, target.pr))?.repository ?? target.repository;
+    if (![target.repository, current].some(io.needsAnswer)) continue;
+    if (current.toLowerCase() !== target.repository.toLowerCase()) return `Hedge blocked this merge: GitHub now calls ${target.repository} ${current}, and ${listedText(person)} Run it again with ${current}, so its answers and gate passes match.`;
+    const layers = (await layersOf(target, io)).reverse();
+    if (layers.length && target.compound) return aloneReason;
+    const missing = layers.flatMap((layer) => {
+      const need = answerNeed(decisions, layer, io.thread);
+      return need.card ? [`${"hold" in need ? `${holdText(need, layer, person)} ` : ""}${cardSteps(layer, person)}`] : [];
+    });
+    if (missing.length) return io.thread ? `Hedge blocked this merge: ${listedText(person)} Lowest layer first: ${missing.join(" ")}` : threadReason(person);
+  }
+}
+
 export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person: string, known?: LedgerEvent[]): Promise<string | undefined> {
   const io = { ...gate, pull: once(gate.pull), fromSlack: async () => true };
   const events = known ?? await io.ledger();
   const decisions = fold(events);
   for (const target of targets) {
-    if (target.compound) return "Hedge blocked this enqueue. Submit the queue command on its own so the head and the comment cannot change within the call.";
+    if (target.compound) return aloneReason;
     if (target.direct?.refusal) return target.direct.refusal;
     const pull = await io.pull(target.repository, target.pr);
     if (!pull && !target.direct && await io.isIssue(target.repository, target.pr)) continue;
@@ -470,14 +503,13 @@ export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person
 async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
   const layer = { repository: target.repository, pr: target.pr, head: pull.head, base: pull.base };
   const ref = `${target.repository}#${target.pr}`;
-  const record = `\`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${pull.head}: merge card'\``;
-  const card = `If ${person} already answered the merge card for ${ref} at ${pull.head} in this thread, record that answer with ${record} and merge again; never ask them twice. Otherwise ask them on a merge card with the question "${mergePrompt(layer, pull.head)}", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, with ${record}.`;
+  const card = cardSteps(layer, person);
   if (target.direct?.head !== undefined && target.direct.head !== pull.head) return `Hedge blocked this merge: the merge names the head ${target.direct.head}, but ${ref} is at ${pull.head} on GitHub, the head the merge gate checked. Check that head, then name it.`;
-  if (!io.thread) return `Hedge blocked this merge: T3CODE_THREAD_ID is not set, so the merge gate cannot tell which thread merges, or which grant or merge card counts. Merge from a T3 thread, or ask ${person} to merge.`;
+  if (!io.thread) return threadReason(person);
   const need = await directNeed(layer, pull, io, events, decisions);
   if (!need.card) return undefined;
-  if (need.why === "unread-hold") return `Hedge blocked this merge: ${person}'s "${keepOpenChoice}" for ${ref} (${need.hold}) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger, then ask again. ${card}`;
-  if (need.why === "kept") return `Hedge blocked this merge: ${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that. ${card}`;
+  if ("hold" in need) return `Hedge blocked this merge: ${holdText(need, layer, person)} ${card}`;
+  if (need.why === "listed") return `Hedge blocked this merge: ${listedText(person)} ${card}`;
   if (need.why === "slack") return `Hedge blocked this merge: Slack started this thread or an ancestor. Even in mode full, a Slack message cannot approve a merge or enqueue. ${card}`;
   if (need.why === "dream") return `Hedge blocked this merge: ${ref} is a dream PR, with a dream/ or deep/ branch or a dream or deep-dream label. It merges only on ${person}'s "${mergeCardChoice}" at its head in this thread, or in a thread ${person} granted mode full itself, not by inheritance or a default. ${card}`;
   return `Hedge blocked this merge: ${ref} needs ${person}'s word. This thread runs in mode ${need.mode}${need.grants.granted ? "" : ` (${need.grants.repository.from})`}. An agent merges on its own only in a thread granted mode full, or in mode auto or full in a repository with its own grant at mode full, not the grant for *, when the GitHub login of this machine opened the PR and it is no dream PR. ${card}`;
@@ -532,7 +564,10 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
       for (const layer of await layersOf(target, io)) hold(resultsAt(layer), layer, await modeOf(layer.repository));
     }
     if (!missing.length && !held.length) {
-      const queued = [...intent.targets, ...intent.exempt ?? []].filter((target) => !target.direct);
+      const all = [...intent.targets, ...intent.exempt ?? []];
+      const unanswered = await answersRisk(all, io, decisions, person);
+      if (unanswered) return unanswered;
+      const queued = all.filter((target) => !target.direct);
       if (queued.length && await io.fromSlack?.()) {
         const refusal = await slackCardRisk(queued, io, person, events);
         if (refusal) return refusal;

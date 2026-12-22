@@ -6,7 +6,7 @@ import { grantFor, grantOf, noGrant, rememberingThreads, startedFromSlack, threa
 import { normalized } from "./proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 
-export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string };
+export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string; repository?: string };
 export type Grants = { own?: Mode; granted?: Mode; repository: ResolvedMode };
 export type GateIO = {
   pull: (repository: string, pr: number) => Promise<Pull | undefined>;
@@ -18,6 +18,7 @@ export type GateIO = {
   login?: () => Promise<string | undefined>;
   words?: () => Promise<ThreadWord[]>;
   fromSlack?: () => Promise<boolean>;
+  needsAnswer?: (repository: string) => boolean;
   thread?: string;
 };
 
@@ -108,10 +109,22 @@ export function keptOpen(decisions: DecisionState[], layer: Layer, thread: strin
   return hold && !decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, thread) && Date.parse(decision.at) > hold.since) ? hold.id : undefined;
 }
 
-export type DirectNeed =
+export type AnswerNeed =
   | { card: false }
   | { card: true; why: "unread-hold"; hold: string }
   | { card: true; why: "kept"; hold: string }
+  | { card: true; why: "listed" };
+
+export function answerNeed(decisions: DecisionState[], layer: Layer, thread: string | undefined): AnswerNeed {
+  const hold = latestHold(decisions, layer);
+  const answers = (decision: DecisionState) => overrideAt(decision, layer) || (thread !== undefined && mergeWordAt(decision, layer, thread));
+  if (decisions.some((decision) => answers(decision) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return { card: false };
+  if (!hold) return { card: true, why: "listed" };
+  return { card: true, why: hold.since === Infinity ? "unread-hold" : "kept", hold: hold.id };
+}
+
+export type DirectNeed =
+  | AnswerNeed
   | { card: true; why: "dream" }
   | { card: true; why: "slack" }
   | { card: true; why: "word"; mode: Mode; grants: Grants };
@@ -122,6 +135,7 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: L
   if (hold?.since === Infinity) return { card: true, why: "unread-hold", hold: hold.id };
   if (hold) return { card: true, why: "kept", hold: hold.id };
   if (await io.fromSlack?.()) return { card: true, why: "slack" };
+  if (io.needsAnswer?.(layer.repository) && answerNeed(decisions, layer, io.thread).card) return { card: true, why: "listed" };
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
   if (grants.own === "full") return { card: false };
   if (isDream(pull)) return { card: true, why: "dream" };
@@ -168,6 +182,17 @@ export function exemptList(value: unknown): string[] {
   return typeof value === "string" ? value.split(/[\s,]+/).map((entry) => entry.trim().toLowerCase()).filter(Boolean) : [];
 }
 
+export const wordReposSetting = "guards.merge-word-repos";
+
+export function wordRepos(settings: Record<string, unknown>): string[] {
+  const value = settings[wordReposSetting] ?? "";
+  if (typeof value !== "string") throw new Error(`${wordReposSetting} is not text`);
+  const entries = value.split(/[\s,]+/).filter(Boolean).map((entry) => entry.toLowerCase());
+  const wrong = entries.find((entry) => !/^[\w.-]+\/(?:\*|[\w.-]+)$/.test(entry));
+  if (wrong) throw new Error(`${wordReposSetting} holds ${wrong}, which is neither owner/name nor owner/*`);
+  return entries;
+}
+
 export function settingsIn(file: string, text: string): Record<string, unknown> {
   const settings = JSON.parse(text) as unknown;
   if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error(`${file} is not a JSON object`);
@@ -202,8 +227,8 @@ export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) =>
   let login: Promise<unknown> | undefined;
   return {
     pull: async (repository, pr) => {
-      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string } }; state: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
-      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref };
+      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string; full_name?: string } }; state: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
+      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref, repository: pull.base.repo.full_name };
     },
     pullFor: async (repository, branch) => {
       const head = `head=${repository.split("/")[0]}:${encodeURIComponent(branch)}`;

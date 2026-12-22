@@ -42,6 +42,13 @@
       "ask": "never"
     },
     {
+      "key": "guards.merge-word-repos",
+      "question": "In which GitHub repositories must you approve each pull request yourself before an agent merges or enqueues it, as owner/name or owner/* separated by commas?",
+      "type": "string",
+      "optional": true,
+      "ask": "never"
+    },
+    {
       "key": "guards.signers",
       "question": "Which SSH public keys may sign the Git allowlist, one per line?",
       "type": "string",
@@ -68,10 +75,11 @@
       "needs": [
         "gh"
       ],
-      "sentence": "An agent's Trunk enqueue or merge of a pull request waits until hedge proof gate passed at the head of each open layer of its stack, or you overrode the gate for that head. A head with a proof gap that an agent accepted waits for your merge word, unless the thread runs in mode full.",
-      "risk": "An enqueue or merge waits up to 15 seconds while the gate reads GitHub and the decision ledger, and it is refused when either cannot be read. Repositories in guards.merge-gate-exempt skip the gate pass, but the hook still reads the decision ledger for them, so a merge there is refused when the ledger cannot be read, and a pull request with a proof gap that an agent accepted waits for your merge word outside mode full.",
+      "sentence": "An agent's Trunk enqueue or merge of a pull request waits until hedge proof gate passed at the head of each open layer of its stack, or you overrode the gate for that head. A head with a proof gap that an agent accepted waits for your merge word, unless the thread runs in mode full. In a repository that guards.merge-word-repos lists, every open layer waits for your own Merge at its current head, in every mode.",
+      "risk": "An enqueue or merge waits up to 15 seconds while the gate reads GitHub and the decision ledger, and it is refused when either cannot be read. Repositories in guards.merge-gate-exempt skip the gate pass, but the hook still reads the decision ledger for them, so a merge there is refused when the ledger cannot be read, and a pull request with a proof gap that an agent accepted waits for your merge word outside mode full. When guards.merge-word-repos holds an entry that is not owner/name or owner/*, every merge is refused until you fix it.",
       "settings": [
-        "guards.merge-gate-exempt"
+        "guards.merge-gate-exempt",
+        "guards.merge-word-repos"
       ]
     },
     {

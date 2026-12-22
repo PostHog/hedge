@@ -6,7 +6,7 @@ import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import { NoMode, startedFromSlack, t3Threads, type ReadThreads } from "../../pull-requests/lib/mode.ts";
 import { hookThread } from "../lib/codex-thread.ts";
 import { beforeDeadline, cardDeadline, isCardAsk, isRoundCard, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, slackCardRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
-import { settingsIn } from "../../pull-requests/lib/merge-card-question.ts";
+import { isExempt as lists, settingsIn, wordRepos } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
 export type Where = { home: string; env: Env; codexInput?: string; gate?: GateIO; github?: Pick<GateIO, "pull" | "pullFor">; intent?: IntentIO; deadline?: Promise<void>; threads?: ReadThreads };
@@ -14,15 +14,15 @@ export type Where = { home: string; env: Env; codexInput?: string; gate?: GateIO
 const fallbackPerson = "the person who runs this machine";
 const deny = (reason: string): Denial => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
-type GateSettings = { person: string; exempt: string[]; text: string };
+type GateSettings = { person: string; exempt: string[]; words: string[]; text: string };
 
 function gateSettings(home: string): GateSettings {
   const file = join(home, ".local/state/hedge/settings.json");
-  if (!existsSync(file)) return { person: fallbackPerson, exempt: [], text: "{}" };
+  if (!existsSync(file)) return { person: fallbackPerson, exempt: [], words: [], text: "{}" };
   const text = readFileSync(file, "utf8");
   const settings = settingsIn(file, text);
   const person = settings["guards.person"];
-  return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), text };
+  return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), words: wordRepos(settings), text };
 }
 
 const questionTool = /(^|__)(AskUserQuestion|request_user_input)$/;
@@ -84,7 +84,7 @@ export async function mergeGate(call: ToolCall, where: Where): Promise<Denial | 
     const at = await hookThread(where);
     const env = { ...at.env, HEDGE_SETTINGS: at.env.HEDGE_SETTINGS ?? settings.text };
     const io = at.gate ?? { ...realGateIO(at.home, env, at.threads, () => sharedEvents(at.home, env)), ...at.github };
-    return mergeGateRisk(intent, io, settings.person);
+    return mergeGateRisk(intent, settings.words.length ? { ...io, needsAnswer: (repository) => lists(repository, settings.words) } : io, settings.person);
   }, where.deadline);
   return refusal ? explained(refusal) : undefined;
 }
