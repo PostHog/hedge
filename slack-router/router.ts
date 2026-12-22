@@ -7,7 +7,7 @@ import { defaultIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type SlackAppConfig } from "./pairing.ts";
 import { createNotices } from "./notices.ts";
-import { createRoutes, type Person } from "./routes.ts";
+import { createRoutes } from "./routes.ts";
 import { createChannelPosts } from "./channel-posts.ts";
 import { createShortcuts } from "./shortcuts.ts";
 import { createMuteClicks, isMuteClick } from "./mute.ts";
@@ -102,15 +102,8 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const mute = createMuteClicks({ team: options.team, key: muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
   const channelPosts = createChannelPosts({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
   const allowRevokes = createAllowRevokes({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), endLocal: (person, id, revoked) => writes.endLocal(person, id, revoked) });
-  const shortcutHubs = {
-    shortcutHubOf: (person: Person) => hubs.shortcutHubOf(person),
-    bufferedHubOf: (person: Person, generation: number) => hubs.bufferedHubOf(person, generation),
-    allowHubOf: (person: Person) => hubs.allowHubOf(person),
-    bufferedAllowHubOf: (person: Person, generation: number, requireChannelThreads = false) => hubs.bufferedAllowHubOf(person, generation, requireChannelThreads),
-    listThreads: (person: Person, query: string, generation: number, replyableOnly?: true) => hubs.listThreads(person, query, generation, replyableOnly),
-  };
-  const shortcuts = createShortcuts({ signatures, team: options.team, store, slack, counts, routes, hubs: shortcutHubs, home, mute: { handles: isMuteClick, click: mute.click, overflow: mute.overflow }, channelPosts, allowRevokes, allowVisibleReplies, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, team: options.team, now: options.now, monotonic: options.monotonic, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
+  const shortcuts = createShortcuts({ signatures, team: options.team, store, slack, counts, routes, hubs, home, mute: { handles: isMuteClick, click: mute.click, overflow: mute.overflow }, channelPosts, allowRevokes, allowVisibleReplies, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
@@ -165,6 +158,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
       stopSweepingMarks();
       stopReporting();
       stopPinging();
+      shortcuts.stop();
       server.stop(true);
       void store.close();
       counts.writeAllHours();

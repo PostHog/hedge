@@ -363,6 +363,132 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect((await openPicker(one, oldest)).blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
   });
 
+  test("offers a start beside recent threads but never takes it from the picker", async () => {
+    const one = await setup();
+    const { hub } = await connectPairedHub(one, { ...person, writes: true, shortcuts: true, forwardStarts: true });
+    const first = await forward(one);
+    const picked = await openPicker(one, first.buttonValue);
+    const submit = (target: string) => one.slack.interact(viewSubmission(team, person.user, picked.private_metadata!, { target }));
+    expect(await (await submit("new")).json()).toMatchObject({ response_action: "errors" });
+    const recent = { value: "ABCDEFGHIJKLMNOPQRSTUVWX", label: "Fix deploy" };
+    await arrivedAfter(one, () => submit(recent.value), "chat.update");
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: recent.value });
+    const next = await forward(one, {}, person, undefined, { hub, options: [recent] });
+    expect(next.post.text).toBe("Click a recent thread to send immediately, choose another thread, or start a new one.");
+    expect(buttonsOf(next.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_send_0", "hedge_dm_forward_open", "hedge_dm_forward_start"]);
+  });
+
+  test("a buffered start waits for a hub that understands starts, even if now disabled, and stays out of recent targets", async () => {
+    const one = await setup();
+    const settings = { ...person, generation: 1, writes: true, shortcuts: true, forwardStarts: true };
+    const { hub } = await connectPairedHub(one, settings);
+    const { post, buttonValue } = await forward(one);
+    const start = buttonsOf(post).find((button) => button.action_id === "hedge_dm_forward_start");
+    expect(start?.value).toBe(buttonValue);
+    await hub.close();
+    const click = dmForwardClick(team, person.user, buttonValue, { actions: [start] });
+    await arrivedAfter(one, () => one.slack.interact(click), "chat.update");
+
+    expect(updatesOf(one).at(-1)).toMatchObject({ channel: dmChannel, ts: "1700000001.000200", blocks: "[]", text: "Queued for Hedge. Check T3 Code for the new thread." });
+    const older = await shortcutHub(one);
+    await flush(one, older);
+    await older.close();
+    const back = await connectPairedHub(one, { ...settings, forwardStarts: false });
+    const request = await back.hub.nextOf("event");
+    expect(request.event).toMatchObject({ channel: sourceChannel, ts: sourceTs, target: "new" });
+    const again = await forward(one);
+    expect(buttonsOf(again.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_open"]);
+  });
+
+  test("a rate-limited start retries only the same picker edit after Retry-After", async () => {
+    const one = await setup();
+    const { hub } = await connectPairedHub(one, { ...person, writes: true, shortcuts: true, forwardStarts: true });
+    const { post, buttonValue } = await forward(one);
+    const actions = buttonsOf(post).filter((button) => button.action_id === "hedge_dm_forward_start");
+    one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": "3" });
+    await arrivedAfter(one, () => one.slack.interact(dmForwardClick(team, person.user, buttonValue, { actions })), "chat.update");
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: "new" });
+    one.clock.advance(2_999);
+    await flush(one, hub);
+    expect(updatesOf(one)).toHaveLength(1);
+    await arrivedAfter(one, async () => one.clock.advance(1), "chat.update");
+    expect(one.slackApi.statusesOf("chat.update")).toEqual([429, 200]);
+    expect(updatesOf(one)[1]).toEqual(updatesOf(one)[0]);
+    expect(updatesOf(one)[1]).toMatchObject({ channel: dmChannel, ts: "1700000001.000200", blocks: "[]", text: "Queued for Hedge. Check T3 Code for the new thread." });
+    expect(postsOf(one)).toHaveLength(1);
+    expect(one.slackApi.callsOf("chat.postEphemeral")).toEqual([]);
+    await flush(one, hub);
+  });
+
+  test.each([300, 2_100])("later picker edits respect a %i second cooldown after a retry", async (seconds) => {
+    const one = await setup();
+    const settings = { ...person, writes: true, shortcuts: true, forwardStarts: true };
+    const { hub } = await connectPairedHub(one, settings);
+    const start = async (ts: string) => {
+      const { post, buttonValue } = await forward(one);
+      const actions = buttonsOf(post).filter((button) => button.action_id === "hedge_dm_forward_start");
+      const container = { type: "message", message_ts: ts, channel_id: dmChannel };
+      return () => one.slack.interact(dmForwardClick(team, person.user, buttonValue, { trigger_id: freshTrigger(), actions, container }));
+    };
+    const first = await start("1700000001.000200");
+    one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": "3" });
+    one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": String(seconds) });
+    await arrivedAfter(one, first, "chat.update");
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: "new" });
+    await arrivedAfter(one, async () => one.clock.advance(3_000), "chat.update");
+    expect(one.slackApi.statusesOf("chat.update")).toEqual([429, 429]);
+
+    const second = await start("1700000002.000200");
+    await second();
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: "new" });
+    await flush(one, hub);
+    await hub.close();
+    const refusedAt = one.clock.monotonic();
+    const expectNoEditAt = async (ms: number) => {
+      one.clock.advance(refusedAt + ms - one.clock.monotonic());
+      await first();
+      expect(updatesOf(one)).toHaveLength(2);
+    };
+    await expectNoEditAt(120_000);
+    if (seconds > 1_800) {
+      await expectNoEditAt(1_800_000);
+      await expectNoEditAt(seconds * 1000);
+    } else {
+      await expectNoEditAt(seconds * 1000 - 1);
+      await arrivedAfter(one, async () => one.clock.advance(1), "chat.update");
+      expect(updatesOf(one).map((edit) => edit.ts)).toEqual(["1700000001.000200", "1700000001.000200", "1700000002.000200"]);
+    }
+    expect(postsOf(one)).toHaveLength(2);
+  });
+
+  test.each([false, true])("a second rate limit leaves the private start notice and no third edit (expired delivery: %p)", async (expired) => {
+    const one = await setup();
+    const settings = { ...person, generation: 1, writes: true, shortcuts: true, forwardStarts: true };
+    const { hub } = await connectPairedHub(one, settings);
+    const { post, buttonValue } = await forward(one);
+    const actions = buttonsOf(post).filter((button) => button.action_id === "hedge_dm_forward_start");
+    if (expired) await hub.close();
+    const delay = expired ? 150 : 3;
+    one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": String(delay) });
+    one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": "1" });
+    await arrivedAfter(one, () => one.slack.interact(dmForwardClick(team, person.user, buttonValue, { actions })), "chat.update");
+    if (!expired) expect((await hub.nextOf("event")).event).toMatchObject({ target: "new" });
+    one.clock.advance(delay * 1000 - 1);
+    const beforeRetry = await openPicker(one, buttonValue, { actions });
+    expect(beforeRetry.title.text).toBe("Start requested");
+    expect(updatesOf(one)).toHaveLength(1);
+    await arrivedAfter(one, async () => one.clock.advance(1), "chat.update");
+    one.clock.advance(expired ? graceMs : 2_000);
+
+    const stale = await openPicker(one, buttonValue, { actions });
+    expect(stale.title.text).toBe("Start requested");
+    expect(stale.blocks[0]).toMatchObject({ text: { text: "If your hub stayed offline, delivery may have expired. Check T3 Code before forwarding again." } });
+    expect(postsOf(one)).toHaveLength(1);
+    await flush(one, expired ? (await connectPairedHub(one, settings)).hub : hub);
+    expect(one.slackApi.statusesOf("chat.update")).toEqual([429, 429]);
+    expect(one.slackApi.callsOf("chat.postEphemeral")).toEqual([]);
+  });
+
   test("offers one-click buttons for the last two open targets of either surface, sends with the DM note and no modal, also while modal opens back off, and refuses a stale, closed, foreign, or offline click with the modal", async () => {
     const one = await setup();
     const hub = await shortcutHub(one);
