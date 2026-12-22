@@ -71,6 +71,70 @@ describe.skipIf(!scans)("privacy scan", () => {
     expect(scan(dir, base)).toMatchObject({ code: 0 });
   });
 
+  test("PR history ends at the submitted head only for the exact GitHub test merge", () => {
+    const { dir, base } = repoWithBase();
+    commit(dir, "notes.md", "Clean\n");
+    const head = git(dir, "rev-parse", "HEAD");
+    git(dir, "switch", "-q", "--detach", base);
+    git(dir, "merge", "--no-ff", "-m", `Test merge ${plantedTerm}`, head);
+    git(dir, "commit", "--amend", "--author", `Runner <${plantedTerm}@example.com>`, "--no-edit");
+    const event = { GITHUB_EVENT_NAME: "pull_request", GITHUB_SHA: git(dir, "rev-parse", "HEAD"), PR_HEAD: head };
+    const check = (env: Record<string, string>, from = base) => scan(dir, from, denylist, undefined, env).code;
+    expect(check(event)).toBe(0);
+    expect(check({ ...event, GITHUB_EVENT_NAME: "push" })).toBe(1);
+    expect(check({ ...event, PR_HEAD: "" })).toBe(1);
+    expect(check({ ...event, PR_HEAD: base })).toBe(1);
+    expect(check({ ...event, GITHUB_SHA: head })).toBe(1);
+    expect(check(event, "--all")).toBe(1);
+    commit(dir, "next.md", "Clean\n");
+    expect(check(event)).toBe(1);
+  });
+
+  test("the GitHub test merge still counts after main moved past the base of the pull request", () => {
+    const { dir, base } = repoWithBase();
+    git(dir, "switch", "-q", "-c", "change");
+    commit(dir, "notes.md", "Clean\n");
+    const head = git(dir, "rev-parse", "HEAD");
+    git(dir, "switch", "-q", "main");
+    commit(dir, "main.md", "Clean\n");
+    const moved = git(dir, "rev-parse", "HEAD");
+    git(dir, "merge", "--no-ff", "-m", "Test merge", head);
+    git(dir, "commit", "--amend", "--author", `Runner <${plantedTerm}@example.com>`, "--no-edit");
+    const event = { GITHUB_EVENT_NAME: "pull_request", GITHUB_SHA: git(dir, "rev-parse", "HEAD"), PR_HEAD: head };
+    const check = (from: string) => scan(dir, from, denylist, undefined, event).code;
+    expect(check(base)).toBe(0);
+    expect(check(moved)).toBe(0);
+    expect(check(head)).toBe(1);
+  });
+
+  test("both filters check submitted history including real merges, and the test merge's files", () => {
+    const { dir, base } = repoWithBase();
+    commit(dir, "notes.md", "Clean\n");
+    git(dir, "commit", "--amend", "--author", `Contributor <${plantedTerm}@example.com>`, "--no-edit");
+    const author = git(dir, "rev-parse", "--short", "HEAD");
+    git(dir, "switch", "-q", "-c", "side");
+    commit(dir, "side.md", "Clean\n");
+    git(dir, "switch", "-q", "main");
+    const token = fakeGitHubToken();
+    git(dir, "merge", "--no-ff", "-m", `Merge ${plantedTerm} ${token}`, "side");
+    const head = git(dir, "rev-parse", "HEAD");
+    git(dir, "switch", "-q", "--detach", base);
+    git(dir, "merge", "--no-ff", "--no-commit", head);
+    const path = `${plantedTerm}.md`;
+    commit(dir, path, `${plantedTerm}\n${token}\n`, "Test merge");
+    const merge = git(dir, "rev-parse", "HEAD");
+    const result = scan(dir, base, denylist, undefined, { GITHUB_EVENT_NAME: "pull_request", GITHUB_SHA: merge, PR_HEAD: head });
+    expect(result.code).toBe(1);
+    const blob = git(dir, "rev-parse", `HEAD:${path}`);
+    expect(result.output).toContain(`message of commit ${author}, line 2`);
+    expect(result.output).toContain(`message of commit ${git(dir, "rev-parse", "--short", head)}, line 5`);
+    expect(result.output).toContain("changed path(s)");
+    expect(result.output).toContain(`blob ${blob}`);
+    expect(result.output).toContain(`matched message-${head},`);
+    expect(result.output).toContain(`matched ${blob},`);
+    expect(result.output).not.toContain(token);
+  });
+
   test("fails closed when the deny-list is missing or empty", () => {
     const { dir, base } = repoWithBase();
     commit(dir, "notes.md", "Nothing private here.\n");
