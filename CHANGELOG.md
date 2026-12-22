@@ -13,6 +13,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   longer list tests to rewrite in a `TESTS:` block. They note a test that
   cannot catch a real bug as a minor, which needs no answer. Hedge still reads
   the block in reviews that already have one.
+- Panel reviewers count style only when it breaks a rule of the repository.
 - `hedge decisions` prints only the decisions table, without the
   "Involvement" line.
 
