@@ -43,7 +43,7 @@ const ownerId = "U0OWNER";
 const botId = "U0HEDGEBOT";
 const owner = { name: "Nora Example", slackUserId: ownerId, emoji: "t3code" };
 const paired = { team: "T0TEAM", user: ownerId, botId };
-const models: ModelRow[] = [{ role: "implementation", work: "Build", provider: "claude", model: "claude-opus-5-5", effort: "high" }];
+const models: ModelRow[] = [{ role: "implementation", work: "Build", provider: "claude", model: "claude-opus-5-6", effort: "high" }];
 const settings = (extra: Record<string, unknown> = {}) => JSON.stringify({ "slack.userId": ownerId, "base.startFloorGigabytes": 25, ...extra });
 const gigabytes = (count: number) => () => count * 1024 ** 3;
 const statePath = (home: string) => join(home, ".local/state/hedge/slack/slack-trigger.json");

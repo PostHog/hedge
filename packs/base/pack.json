@@ -48,35 +48,35 @@
         "role": "research",
         "work": "Deep research on how code behaves, where a wrong answer misleads a decision",
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high"
       },
       {
         "role": "implementation",
         "work": "Implementation, tests, fixes, and UI work",
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high"
       },
       {
         "role": "review",
         "work": "Review, in a fresh session that did not write the code",
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high"
       },
       {
         "role": "security",
         "work": "Deep security review: verify controls for authentication, permissions, secrets, sandboxes and machine access, including the qa-swarm Security lens",
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "xhigh"
       },
       {
         "role": "incident",
         "work": "Incidents: a Slack message of yours that says /incident starts its thread on this model",
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high"
       }
     ],
@@ -158,7 +158,7 @@
         "role": "implementation",
         "work": "Implementation, tests, fixes, and UI work",
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high"
       },
       {
@@ -172,7 +172,7 @@
         "role": "review-codex",
         "work": "Review of code Codex wrote, and of skills and agent documents",
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high"
       },
       {
@@ -600,7 +600,7 @@
       ],
       "value": {
         "instanceId": "claudeAgent",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "options": [
           {
             "id": "effort",
