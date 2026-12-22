@@ -7,16 +7,19 @@ before pushing the first tag. A tag can update older machines immediately.
 
 1. Before every tag, repeat the [check for older installations](#turn-releases-on)
    in step 2. Stop if any machine could install the tag before approval.
-2. Check that privacy CI passed on the exact commit on `main`. The release
-   includes that commit's metadata. Tag it and push the tag. Only repository
-   administrators can create `v*` tags.
+2. Check the exact commit on `main` that you intend to tag. Its privacy
+   check must have passed. Its signer pin must include the manifest-only
+   publisher described in [Turn releases on](#turn-releases-on). An older
+   commit runs its own workflow even after the pins on `main` change.
+3. Tag that commit and push the tag. Only repository administrators can
+   create `v*` tags.
 
    ```sh
    git tag -a v1.2.3 -m "Hedge 1.2.3"
    git push origin v1.2.3
    ```
 
-3. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
+4. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
    says who can approve.
 
 The workflow refuses a commit outside the history of `main`. Machines on
@@ -48,8 +51,12 @@ default installation. Use the actual engine directory for a custom install.
 
 ## Turn releases on
 
-1. Merge the signer and [pin its commit](#change-the-signer). The previous
-   signer ignores tag pushes.
+1. Keep both release variables unset until the [signer pin change](#change-the-signer)
+   has merged. Pin both workflows and the updater to the merge commit that
+   introduced the manifest-only publisher or a later commit on `main`.
+   Check that the pinned publish action uploads only `manifest` and
+   `manifest.sigstore.json`. The previous signer accepts tag pushes and
+   schedules, publishes the full history and writes an incompatible manifest.
 2. Check every installation before pushing any `v*` tag. The old `release`
    channel installs tags before approval. For each such profile, set
    `engine.channel` to `track` and `engine.ref` to `main` in `hedge.json`.
