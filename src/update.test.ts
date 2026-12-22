@@ -109,6 +109,33 @@ async function run(engineDir: string, engine: ProfileFile["engine"], profileDir 
   return { code, home, applied, appliedProfile, output: lines.join("\n"), version: await Bun.file(join(engineDir, "VERSION")).text() };
 }
 
+test("a scheduled update holds the engine through apply, then releases it", async () => {
+  const remote = await engineRemote(["v0.1.0"]);
+  const engineDir = await engineCheckout(remote, "v0.1.0");
+  const engine = { repo: remote, ref: "main", channel: "track" } as const;
+  const home = temp.make("home-");
+  const profileDir = temp.make("profile-");
+  const code = await update({
+    home, engineDir, profileDir, engine, print: () => {},
+    runApply: async () => {
+      const nested = await cliUpdate(engineDir, engine, home, ["--channel", "stable"]);
+      expect(nested.code).toBe(1);
+      expect(nested.output).toContain("Another Hedge operation");
+      return 0;
+    },
+  });
+  expect(code).toBe(0);
+  expect((await run(engineDir, engine)).code).toBe(0);
+});
+
+test("a signed machine does not send other machines to the old release channel during setup", async () => {
+  const engineDir = await engineCheckout(await engineRemote(["v0.1.0"]), "v0.1.0");
+  const commit = await spawnGit(engineDir, "rev-parse", "HEAD");
+  await spawnGit(engineDir, "update-ref", "refs/hedge/releases/v0.1.0", commit);
+  await spawnGit(engineDir, "config", "hedge.release", `v0.1.0 ${commit}`);
+  expect(await pinSavedBySetup(engineDir)).toEqual({ repo: "PostHog/hedge", ref: "main", channel: "track" });
+});
+
 async function updateOnMac(engineRoot: string, profile?: object | string) {
   const home = temp.make("home-");
   if (profile !== undefined) {
@@ -387,7 +414,7 @@ describe("hedge update", () => {
     expect(result).toMatchObject({ code: 0, version: "main" });
   });
 
-  test("two hedge update runs that fetch the same tag at the same time each install the commit that they fetched, and hedge triage names that release", async () => {
+  test("a second update stops during fetch, triage names the fetched release, and a retry can update", async () => {
     const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
     const engineDir = await engineCheckout(remote, "v0.1.0");
     const original = await spawnGit(remote, "rev-parse", "v0.1.1^{commit}");
@@ -407,11 +434,9 @@ describe("hedge update", () => {
       await spawnGit(remote, "commit", "-q", "-am", "v0.1.1 retagged");
       await spawnGit(remote, "tag", "-f", "v0.1.1");
 
-      const second = await run(engineDir, { repo: remote, ref: "v0.1.0", channel: "release" });
-      expect(second).toMatchObject({ code: 0, version: "v0.1.1 retagged" });
-      const retagged = await spawnGit(remote, "rev-parse", "v0.1.1^{commit}");
-      expect(await spawnGit(engineDir, "rev-parse", "HEAD")).toBe(retagged);
-      expect(await triageEngineLine(engineDir)).toBe("- Engine: v0.1.1");
+      const second = await cliUpdate(engineDir, { repo: remote, ref: "v0.1.0", channel: "release" });
+      expect(second).toMatchObject({ code: 1, output: expect.stringContaining("Another Hedge operation") });
+      expect(await spawnGit(engineDir, "rev-parse", "HEAD")).toBe(await spawnGit(remote, "rev-parse", "v0.1.0^{commit}"));
 
       writeSync(held[1]!, "\n");
       expect(await first).toMatchObject({ code: 0, version: "v0.1.1" });
@@ -423,6 +448,11 @@ describe("hedge update", () => {
     }
     expect(await spawnGit(engineDir, "rev-parse", "HEAD")).toBe(original);
     expect(await triageEngineLine(engineDir)).toBe("- Engine: v0.1.1");
+    await spawnGit(remote, "tag", "-f", "v0.1.1", original);
+    await spawnGit(remote, "tag", "v0.1.2");
+    const retry = await run(engineDir, { repo: remote, ref: "v0.1.0", channel: "release" });
+    expect(retry).toMatchObject({ code: 0, applied: 1, version: "v0.1.1 retagged" });
+    expect(await triageEngineLine(engineDir)).toBe("- Engine: v0.1.2");
   });
 
   async function triageEngineLine(engineDir: string) {

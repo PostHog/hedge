@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { installRelease, releasePin, type ReleaseChannel } from "./release.ts";
 import { lstatSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { checkParents } from "./files/install.ts";
 import { refuseLegacyPath } from "./legacy.ts";
+import { holdLock } from "./lock.ts";
 import { repoUrl, withoutUserinfo } from "./pack/sources.ts";
 import type { ProfileFile } from "./pack/types.ts";
 import { engineRepo } from "./setup/defaults.ts";
@@ -42,7 +43,15 @@ export async function readNotice(home: string): Promise<string | undefined> {
 }
 
 export async function update(given: UpdateOptions): Promise<number> {
-  return moveEngine({ ...given, print: (line: string) => given.print(withoutUserinfo(line)) });
+  const options = { ...given, print: (line: string) => given.print(withoutUserinfo(line)) };
+  const common = await git(options.engineDir, "rev-parse", "--git-common-dir");
+  if (!common.ok) return options.print(`hedge update: ${options.engineDir} is not an engine checkout: ${common.err}`), 1;
+  const held = holdLock(resolve(options.engineDir, common.out, "hedge-release.lock"));
+  try {
+    return await moveEngine(options);
+  } finally {
+    held.release();
+  }
 }
 
 async function moveEngine(options: UpdateOptions) {

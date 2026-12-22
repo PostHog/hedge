@@ -1,13 +1,32 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tempDirs } from "../src/testing/git.ts";
+import { git, tempDirs } from "../src/testing/git.ts";
 import { spawnAsync } from "../src/testing/spawn.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
 const action = Bun.YAML.parse(readFileSync(join(import.meta.dir, "../.github/actions/publish/action.yml"), "utf8")) as { runs: { steps: { run?: string }[] } };
+
+test("CI rejects a signer that would disappear when the pull request is squashed", async () => {
+  const dir = temp.make("signer-");
+  mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+  mkdirSync(join(dir, "src"));
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "commit", "-qm", "base", "--allow-empty");
+  git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(dir, "commit", "-qm", "proposed signer", "--allow-empty");
+  const pin = git(dir, "rev-parse", "HEAD");
+  writeFileSync(join(dir, ".github/workflows/release.yml"), ["stable", "nightly"].map(channel => `    uses: PostHog/hedge/.github/workflows/sign-${channel}.yml@${pin}\n`).join(""));
+  writeFileSync(join(dir, "src/release.ts"), `const signer = "${pin}";\n`);
+  const ci = Bun.YAML.parse(readFileSync(join(import.meta.dir, "../.github/workflows/ci.yml"), "utf8")) as { jobs: { privacy: { steps: { name?: string; run: string }[] } } };
+  const script = ci.jobs.privacy.steps.find(step => step.name?.includes("one signer on main"))!.run;
+  const check = () => spawnAsync(["bash", "-eo", "pipefail", "-c", script], { cwd: dir });
+  expect((await check()).exitCode).toBe(1);
+  git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  expect((await check()).exitCode).toBe(0);
+});
 
 test.each(["stable", "nightly"])("the %s publish step checks provenance before it can create a release", async (channel) => {
   const dir = temp.make("publisher-");

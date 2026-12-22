@@ -64,7 +64,7 @@ jobs:
           [[ $pin =~ ^[0-9a-f]{40}$ ]]
           grep -Fx "    uses: PostHog/hedge/.github/workflows/sign-nightly.yml@$pin" .github/workflows/release.yml
           grep -Fx "const signer = \"$pin\";" src/release.ts
-          git merge-base --is-ancestor "$pin" HEAD
+          git merge-base --is-ancestor "$pin" refs/remotes/origin/main
       - run: sh scripts/install-gitleaks.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Pick the base commit
         env:

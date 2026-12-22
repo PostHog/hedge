@@ -88,8 +88,10 @@ test("a machine that asks for stable installs the signed release, records it, an
   expect(await git("rev-parse", "HEAD")).toBe(first);
   expect(await git("config", "hedge.release")).toBe(`v1.2.0 ${first}`);
   expect(applied()).toBe("v1.2.0");
+  const workflow = Bun.YAML.parse(readFileSync(join(import.meta.dir, "../.github/workflows/release.yml"), "utf8")) as { jobs: { stable: { uses: string } } };
+  const signer = workflow.jobs.stable.uses.split("@")[1];
   expect(readFileSync(join(root, "verified"), "utf8").trim()).toBe(
-    `attestation verify manifest --repo PostHog/hedge --bundle manifest.sigstore.json --signer-workflow PostHog/hedge/.github/workflows/sign-stable.yml --signer-digest 69f5f210319b3b0937c842c48b6536380885fbeb --source-ref refs/tags/v1.2.0 --source-digest ${first} --deny-self-hosted-runners`,
+    `attestation verify manifest --repo PostHog/hedge --bundle manifest.sigstore.json --signer-workflow PostHog/hedge/.github/workflows/sign-stable.yml --signer-digest ${signer} --source-ref refs/tags/v1.2.0 --source-digest ${first} --deny-self-hosted-runners`,
   );
   await git("switch", "-q", "main");
   await publish("v2.0.0");

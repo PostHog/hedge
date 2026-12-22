@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { holdLock } from "./lock.ts";
 import { promptlessGitEnv } from "./repo-env.ts";
 import { engineRepo } from "./setup/defaults.ts";
 
@@ -41,13 +40,11 @@ export async function releasePin(dir: string): Promise<ReleasePin | undefined> {
 }
 
 export async function installRelease(dir: string, asked?: ReleaseChannel, env: NodeJS.ProcessEnv = promptlessGitEnv()): Promise<InstalledRelease> {
-  const held = holdLock(join(dir, ".git", "hedge-release.lock"));
   const work = mkdtempSync(join(tmpdir(), "hedge-release-"));
   try {
     return await install(dir, work, asked, env);
   } finally {
     rmSync(work, { recursive: true, force: true });
-    held.release();
   }
 }
 

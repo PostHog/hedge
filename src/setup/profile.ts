@@ -559,6 +559,8 @@ async function startFiles(dir: string, context: ProfileContext, sharedWith: stri
 
 /** The engine ref this profile pins: the release tag the engine runs on, or main on the track channel. */
 async function enginePin({ machine, engineRoot }: ProfileContext): Promise<ProfileFile["engine"]> {
+  const local = await machine.exec(["git", "-C", engineRoot, "config", "--local", "--get", "hedge.release"]);
+  if (local.code === 0) return { repo: engineRepo, ref: "main", channel: "track" };
   const refs = await machine.exec(releaseRefsAtHead(engineRoot));
   const ref = refs.code === 0 ? releaseIn(refs.output) : undefined;
   return ref ? { repo: engineRepo, ref, channel: "release" } : { repo: engineRepo, ref: "main", channel: "track" };

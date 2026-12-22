@@ -1,7 +1,7 @@
 # Cut a Hedge release
 
-Push a version tag, then approve the release in Slack. The workflow signs and
-publishes it. Stable and nightly releases start turned off.
+Stable and nightly releases start turned off. Complete [Turn releases on](#turn-releases-on)
+before pushing the first tag. A tag can update older machines immediately.
 
 ## Release
 
@@ -16,8 +16,8 @@ publishes it. Stable and nightly releases start turned off.
 2. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
    says who can approve.
 
-The workflow refuses a commit that is not on `main`. Until the release is
-published, machines ignore the tag. To drop a rejected release, delete its tag.
+The workflow refuses a commit outside the history of `main`. Machines on
+signed channels wait for publication. Never move or reuse a release tag.
 
 A release has three files:
 
@@ -35,18 +35,28 @@ The updater checks the signing workflow and its commit, the tag, the released
 commit and the checksum before it moves the engine. It needs a GitHub CLI with
 `gh attestation verify --signer-digest`.
 
-To follow `main` again, run
-`git -C ~/.local/share/hedge/engine config --unset hedge.release`.
-
-Machines that did not ask for a channel do not check signatures. A machine on
-the older release channel installs a `v*` tag as soon as it exists, before the
-approval. Move those machines before the first tag.
+Removing the local pin restores the profile's channel. Only do this to
+return to unsigned updates. First confirm that the profile uses
+`"channel": "track"` and `"ref": "main"`. Stop if it uses the old
+`release` channel. With no update running, run
+`git -C ~/.local/share/hedge/engine config --unset hedge.release` for the
+default installation. Use the actual engine directory for a custom install.
 
 ## Turn releases on
 
-1. In the `Release` environment, allow the tags `v*` and remove the branch
-   `first-stable`. Turn on the release gate and remove the required reviewers.
-2. Set the repository variable `HEDGE_STABLE_RELEASES` to `enabled`.
+1. Merge the signer and [pin its commit](#change-the-signer). The previous
+   signer ignores tag pushes.
+2. Check every installation before pushing any `v*` tag. The old `release`
+   channel installs tags before approval. For each such profile, set
+   `engine.channel` to `track` and `engine.ref` to `main` in `hedge.json`.
+   Sync the profile to each machine. From the reviewed checkout on `main`,
+   run `sh get.sh --ref main --install-only` on each old installation.
+   Run `hedge update` and confirm that the engine follows main.
+   This temporary step still trusts `main`. Stop if a machine is unreachable
+   or any installation still follows unsigned tags.
+3. Configure the `Release` environment for `v*` tags. Confirm that the release
+   gate is active. Removing required GitHub reviewers needs separate approval.
+4. Set the repository variable `HEDGE_STABLE_RELEASES` to `enabled`.
    `HEDGE_NIGHTLY_RELEASES` turns on nightlies, which need no approval.
 
 To stop publishing, unset the variable and cancel the run.
@@ -57,9 +67,14 @@ To stop publishing, unset the variable and cancel the run.
 only that commit. A change to the signing workflows, the publish action or
 `package-release.sh` has no effect until both name its commit on `main`:
 
-1. Merge the change.
-2. In a second pull request, set the new commit in `release.yml` and in
-   `src/release.ts`.
+1. Merge the signing code with the existing signer pins.
+2. For the first release, set both workflow references in `release.yml` and the
+   signer in `src/release.ts` to the merged commit in a follow-up pull request.
 
-After the first release, installed machines trust the old commit. Then release an
-updater that trusts both commits before you switch `release.yml`.
+For later rotations, first ship an updater that trusts both signer commits.
+Sign that transition release with the old signer. Keep the old signer active
+until each machine has installed the transition and can verify the new signer.
+An offline machine that missed the transition cannot select it automatically
+after the switch. Before rotating, test recovery on a copy of that old client.
+If a machine missed the switch, stop and report it. Reinstall only from an
+independently verified transition release. Keep signature checks enabled.
