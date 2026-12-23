@@ -229,7 +229,8 @@ the PR or its repository. --recheck asks GitHub again after you change the repos
     summary: `Write the PR's public-safe proof receipt into its body. --github also publishes a Markdown Proof ledger
 in the PR's Artifacts tab. --walkthrough includes the ledger and adds an interactive HTML Walkthrough. Both use
 the tested commit and skip the pack publisher. The choice stays with this PR in this proof store. After merge,
-run gate --landed and receipt again on the same head to compare review with deployment evidence. Without a
+run gate --landed and receipt again on the same head to compare review with deployment evidence. Until that gate
+passes, the receipt of a merged PR refuses with exit 2 and leaves the body as it is. Without a
 GitHub selection, a pack can publish the full receipt. --body-only writes the receipt into the PR body too; it only
 skips the upload to any publisher. It stays in effect for this PR in this store until --github or --walkthrough is selected.
 Upgrade all receipt writers first. Older clients ignore this choice and may still publish the full receipt.
@@ -264,8 +265,7 @@ bytes, the page leaves out the raw lens answers, then the judge reasons, then no
 hedge refuses an empty body read, a body that changed between its read and the write,
 broken markers, a write that would change the merge-risk callout, and a body that reads back different. It warns about each proof without a line and each screenshot
 without a caption or a published URL, which hedge proof publish gives it. Exit 0 when the receipt is current or written; 1 when publishing or GitHub
-fails, or the page is still over the budget; 2 when the guard refuses a field, or when the PR
-is merged and no landed gate passed at the commit, which leaves the body as it is; 3 when the decision ledger cannot be read. --comment records a comment you
+fails, or the page is still over the budget; 2 when the guard refuses a field; 3 when the decision ledger cannot be read. --comment records a comment you
 posted on the PR as its receipt instead: GitHub must show the comment on this PR. hedge proof gate --json and hedge
 decision report link the receipt.`,
     examples: ["hedge proof receipt --github --not-checked 'Safari' --not-checked 'the mobile layout'", "hedge proof receipt --walkthrough", "hedge proof receipt", "hedge proof receipt --comment https://github.com/owner/name/pull/7#issuecomment-1"],
