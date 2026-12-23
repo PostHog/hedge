@@ -96,3 +96,14 @@ test("a GPT review lens takes the Codex reviewer row, not a row of another T3 pr
   const codex: ModelRow = { role: "review-codex", work: "Review Claude's code", provider: "codex", model: "gpt-6.2", effort: "high" };
   expect(sameFamilyRow("gpt", { HEDGE_MODELS: JSON.stringify([antigravity, codex]) })).toEqual(codex);
 });
+
+test("sameFamilyRow prefers an optional fresh-eyes row matching the author's family", () => {
+  const review: ModelRow = { role: "review", work: "Review Claude's code", provider: "codex", model: "gpt-6.1-sol", effort: "high" };
+  const reviewCodex: ModelRow = { role: "review-codex", work: "Review GPT's code", provider: "claude", model: "claude-opus-5-5", effort: "high" };
+  const freshCodex: ModelRow = { role: "fresh-eyes", work: "Fresh eyes", provider: "codex", model: "gpt-6.3-astra", effort: "high" };
+  const freshNonCli: ModelRow = { role: "fresh-eyes", work: "Fresh eyes", provider: "antigravity", model: "gemini-4-neon", effort: "high" };
+  const env = { HEDGE_MODELS: JSON.stringify([review, reviewCodex, freshCodex]) };
+  expect(sameFamilyRow("gpt", env)).toEqual(freshCodex);
+  expect(sameFamilyRow("claude", env)).toEqual(reviewCodex);
+  expect(sameFamilyRow("gpt", { HEDGE_MODELS: JSON.stringify([review, reviewCodex, freshNonCli]) })).toEqual(review);
+});

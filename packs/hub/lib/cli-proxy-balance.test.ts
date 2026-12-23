@@ -87,7 +87,7 @@ function managementApi(state: { strategy?: string; forcePrefix?: boolean; usage?
     }
     if (method === "GET" && path === "auth-files/models") {
       const listed = files.find((file) => file.name === url.searchParams.get("name"));
-      const base = listed?.provider === "codex" ? ["gpt-6.2-sol"] : ["claude-opus-5-5"];
+      const base = listed?.provider === "codex" ? ["gpt-6.2-sol"] : ["claude-opus-5-6"];
       const prefix = typeof listed?.prefix === "string" && listed.prefix ? `${listed.prefix}/` : "";
       return Response.json({ models: listed && !listed.disabled ? base.map((id) => ({ id: `${prefix}${id}` })) : [] });
     }

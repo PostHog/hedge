@@ -1,9 +1,9 @@
-import { isTestFile } from "./proof-delta.ts";
+import { isQuietTestFile } from "./proof-delta.ts";
 
 const usage = "Usage: hedge pr size --base <ref> [--lines <n>] [--concepts <n>]";
 const generated = /\.lockb?$|-lock\.(json|yaml)$|(^|\/)(go\.sum|npm-shrinkwrap\.json)$/;
 export const isLockfile = (path: string) => generated.test(path);
-const authored = (path: string) => !isTestFile(path) && !isLockfile(path);
+const authored = (path: string) => !isQuietTestFile(path) && !isLockfile(path);
 
 export function addedLines(numstat: string, keep: (path: string) => boolean) {
   const entries = numstat.split("\0");

@@ -1,6 +1,6 @@
 ---
 name: mode-auto
-description: Trigger this if the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto` for this thread. The agent aligns on unsettled scope and architecture with the user up front, decides implementation, review, and proof details on its own, and brings one merge card per ready stack.
+description: "Use when the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto`. The user settles scope up front and merges. The agent decides the rest."
 ---
 
 # Mode auto
@@ -24,7 +24,7 @@ Follow **Mode selection** in `~/.agents/guides/pull-requests.md` for switches, r
 1. **Grill before planning.** Follow **Shaping in Auto and Supervised** in the PR guide. Wait for the user to settle open choices before editing. A choice to park stops the build.
 2. **Own implementation and routine intake.** Decide slices, names, file layout, test seams, and routine `INTAKE.md` items yourself and write them on the issue or plan. Never bring mechanical code-path rows to the user.
 3. **Build to Ready.** Build the work as `draft-pr` says, with **Ready on green** on: mark each pull request ready once it passes the ready gate, and, when the repo has an approval bot, ask it for its verdict, which goes on the merge card. Never merge on the stamp alone. The user's word for one pull request changes its stop: "draft PR" holds it at Draft with Ready on green off, "ready PR" keeps this mode's Ready stop and brings that pull request's merge card on its own, apart from its stack, and "ship it" merges it once approved.
-4. Follow **Review decisions** in the PR guide. Hold unresolved blockers.
+4. Follow **Review decisions** in the PR guide. Use the closing read there before pushing a blocker fix at the cap. Hold and report any unresolved blocker.
 5. **Proof.** Run every proof that can run. Decide which proof gaps you accept, and record each with `hedge decision record --mark 🤖`.
 
 ## Mid-flight stops
@@ -32,6 +32,7 @@ Follow **Mode selection** in `~/.agents/guides/pull-requests.md` for switches, r
 Come back during the build only for these and anything the user's agent instructions keep for the user:
 
 - a **critical point**: an unsettled commitment surfaces during the build, or new evidence would change a settled commitment of the brief (scope, architecture, a public contract, durable state ownership, a one-way door, or user-visible behavior);
+- an **incident** you find or cause, or a **go-live** that needs the user;
 - a **safety or external stop**: a secret or sign-in only the user holds, a guard or policy refusal, an unrequested destructive action, an open security finding, or a proof the user named that cannot run.
 
 Pause only the affected slice and keep independent work moving while the card waits. For a blocker or a user decision, including the merge card, follow **Hand back to me** in `~/.agents/guides/t3.md`.
@@ -46,10 +47,6 @@ When every pull request of a stack is ready, bring them together: one merge card
 - your recommendation on a team review: **Team review** when it makes a decision the team should know, **Heads-up** when it changes a core path, or **No team review**;
 - each gap you accepted, and each known issue.
 
-Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the reply above the card, never in a question: each pull request's question is exactly the one the merge gate's refusal names, `Merge [<owner/repo>#<n>](<pull request URL>) at <full head SHA>?`, and the record refuses any other text.
+Above the card, name the decisions a reader would question, each gap you accepted and each known issue. Build an explainer only when the user asks for one. Copy each pull request's question exactly as the merge gate's refusal prints it: `Merge [<owner/repo>#<n>](<pull request URL>) at <full head SHA>?`, plus each held decision it names. The record refuses any other text.
 
 A pull request with a gap you accepted gets its own question on the card, as the merge gate's refusal names it. The user's "Merge" is the merge word for that pull request at that head. Record the answer, "Merge" or "Keep it open", with `hedge decision record --mark 👤 --class merge`; on "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card. When you learn that the user merged a pull request outside the card, watch its deploy with `rollout` from its Deploy step, and change no flag.
-
-## Last line
-
-End every final message with `Mode: Auto` on the line with the next action.

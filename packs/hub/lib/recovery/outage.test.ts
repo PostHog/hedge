@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub, type T3Stub } from "../../../../src/integrations/t3/testing.ts";
 import type { ShellSnapshot } from "../../../../src/integrations/t3/threads.ts";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { recoverCommand } from "./sweep.ts";
-import { fakeProxy, limitedThread, modelRows, recoveryHome, t3Inbox } from "./testing.ts";
+import { fakeProxy, fakeT3, limitedThread, modelRows, recoveryHome, t3Inbox } from "./testing.ts";
 
 const temp = tempDirs();
 const stubs: T3Stub[] = [];
@@ -17,31 +17,6 @@ afterEach(async () => {
 const minute = 60_000;
 const at = (time: string) => Date.parse(`2026-11-10T${time}:00Z`);
 const outageThread = (id: string, fields = {}) => limitedThread(id, { lastErrorClass: "provider_error", lastError: "api_error_500: Internal server error", ...fields });
-
-function fakeT3(dir: string) {
-  const bin = join(dir, "bin");
-  const starts = join(dir, "starts");
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(starts, { recursive: true });
-  writeFileSync(join(bin, "t3"), `#!/bin/sh
-[ "$1 $2" = "project add" ] && exit 0
-[ "$1 $2" = "thread start" ] || exit 1
-[ -e "${dir}/down" ] && exit 1
-out="${starts}/$(date +%s%N)"
-printf '%s\\n' "$@" > "$out.args"
-cat > "$out.prompt"
-echo thread-alert
-`);
-  chmodSync(join(bin, "t3"), 0o755);
-  return {
-    path: `${bin}:${Bun.env.PATH}`,
-    down: (down: boolean) => (down ? writeFileSync(join(dir, "down"), "") : rmSync(join(dir, "down"), { force: true })),
-    started: () => readdirSync(starts).filter((name) => name.endsWith(".args")).sort().map((name) => ({
-      args: readFileSync(join(starts, name), "utf8").trim().split("\n"),
-      prompt: readFileSync(join(starts, name.replace(/args$/, "prompt")), "utf8"),
-    })),
-  };
-}
 
 async function machine(threads: Record<string, unknown>[], answers: Parameters<typeof fakeProxy>[0]) {
   const shell = { projects: [], threads } as unknown as ShellSnapshot;
