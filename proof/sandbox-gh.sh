@@ -57,6 +57,10 @@ api() {
     user/keys) keys authentication "$jq" ;;
     user/ssh_signing_keys) keys signing "$jq" ;;
     user/memberships/orgs/*) refuse "HTTP 404: Not Found (https://api.github.com/$path)" ;;
+    repos/"$login"/"$login"-hedge)
+      [ "$jq" = '[.full_name, .owner.type] | @tsv' ] || refuse "hedge-proof sandbox gh: unsupported repository query"
+      [ -d "$state/remotes/${path#repos/}.git" ] || refuse "HTTP 404: Not Found (https://api.github.com/$path)"
+      printf '%s\tUser\n' "${path#repos/}" ;;
     repos/PostHog/hedge/contents/*) contents "$path" ;;
     *) refuse "hedge-proof sandbox gh: api $path is not part of the proof" ;;
   esac
