@@ -1,3 +1,5 @@
+import { mayReachModule, readsAsPython } from "./python-importers.ts";
+
 export type DeltaKind = "test" | "changelog" | "revert" | "unchanged";
 export type QuietStep = { parent: string; kinds: DeltaKind[]; cancels?: { commit: string; parent: string } };
 export type SameTree = (start: string, reviewed: Set<string>, limit: number) => { from: string; commits: string[] } | undefined;
@@ -26,7 +28,8 @@ const quietChange = (change: FileChange) => (isQuietTestFile(change.path) || isC
 export type CommitReader = {
   parents(commit: string): string[] | undefined;
   changes(from: string, to: string): FileChange[] | undefined;
-  filesNaming(commit: string, word: string): string[] | undefined;
+  filesNaming(commit: string, words: string[]): string[] | undefined;
+  text(commit: string, path: string): string | undefined;
   message(commit: string): string | undefined;
   inBase(commit: string): boolean;
   isAncestor(ancestor: string, commit: string): boolean;
@@ -37,25 +40,36 @@ const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonI
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
 const unlistedImporter = "a file git grep could not list";
+const pythonModule = (path: string) => /(^|\/)\w+\.py$/.test(path);
 
-function codeImporter(reader: CommitReader, commit: string, path: string) {
-  const seen = new Set([path]);
-  const queue = [path];
+function reachesTest(reader: CommitReader, commit: string, test: string, names: string[], file: string) {
+  if (!canImport(test, file)) return false;
+  if (!test.endsWith(".py")) return true;
+  const source = reader.text(commit, file);
+  return source === undefined || !readsAsPython(file, source) || mayReachModule(source, names);
+}
+
+function codeImporter(reader: CommitReader, commit: string, tests: string[]) {
+  const seen = new Set(tests);
+  let queue = tests;
   while (queue.length) {
-    const file = queue.shift()!;
-    const name = importName(file);
-    if (name === undefined) continue;
-    const naming = reader.filesNaming(commit, name);
+    const file = queue[0]!;
+    // One search takes a second in a large repository, so the Python tests found so far share it.
+    const level = pythonModule(file) ? queue.filter(pythonModule) : [file];
+    queue = queue.filter((waiting) => !level.includes(waiting));
+    const names = [...new Set(level.flatMap((test) => importName(test) ?? []))];
+    if (!names.length) continue;
+    const naming = reader.filesNaming(commit, names);
     if (naming === undefined) return unlistedImporter;
-    for (const importer of naming.filter((candidate) => canImport(file, candidate))) {
+    for (const importer of naming) {
+      if (seen.has(importer) || !reachesTest(reader, commit, file, names, importer)) continue;
       if (!isQuietTestFile(importer)) return importer;
-      if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
+      seen.add(importer);
+      queue.push(importer);
     }
   }
   return undefined;
 }
-
-const importedByCode = (reader: CommitReader, commit: string, path: string) => codeImporter(reader, commit, path) !== undefined;
 
 const undoes = (revert: FileChange[], reverted: FileChange[]) => revert.length === reverted.length
   && revert.every((change) => reverted.some((done) => done.path === change.path && done.oldBlob === change.newBlob && done.newBlob === change.oldBlob && done.oldMode === change.newMode && done.newMode === change.oldMode));
@@ -68,8 +82,8 @@ function revertedPrCommit(reader: CommitReader, commit: string, parent: string, 
   return undone !== undefined && undoes(changes, undone) ? { commit: reverted, parent: parents[0]! } : undefined;
 }
 
-const testImportedByCode = (reader: CommitReader, commit: string, changes: FileChange[]) =>
-  changes.some((change) => isQuietTestFile(change.path) && importedByCode(reader, commit, change.path));
+const changedTests = (changes: FileChange[]) => changes.map(({ path }) => path).filter(isQuietTestFile);
+const testImportedByCode = (reader: CommitReader, commit: string, changes: FileChange[]) => codeImporter(reader, commit, changedTests(changes)) !== undefined;
 
 const quietKinds = (changes: FileChange[]): DeltaKind[] =>
   [...changes.some((change) => isQuietTestFile(change.path)) ? ["test" as const] : [], ...changes.some((change) => isChangelog(change.path)) ? ["changelog" as const] : []];
@@ -121,10 +135,9 @@ function whyNotQuiet(reader: CommitReader, commit: string, parent: string) {
   if (code.length) return `a change to a non-test file: ${listed(code)}`;
   const odd = changes.filter((change) => !quietChange(change)).map((change) => change.path);
   if (odd.length) return `a change to the mode or type of a test file: ${listed(odd)}`;
-  for (const { path } of changes.filter((change) => isQuietTestFile(change.path))) {
-    const importer = codeImporter(reader, commit, path);
-    if (importer) return `a change to a test that code imports: ${path}, imported by ${importer}`;
-  }
+  const tests = changedTests(changes);
+  const importer = codeImporter(reader, commit, tests);
+  if (importer) return `a change to a test that code imports: ${tests.length > 1 ? "one of " : ""}${tests.join(", ")}, imported by ${importer}`;
   return "a change the gate does not count as test-only";
 }
 
@@ -178,12 +191,14 @@ export function gitCommitReader(run: Run, baseRefs: () => string[]): CommitReade
       const raw = output(["git", "diff", "--raw", "--no-renames", "--no-relative", "--no-abbrev", "--ignore-submodules=none", "--no-ext-diff", "--no-color", "-z", from, to]);
       return raw === undefined ? undefined : parseRawDiff(raw);
     },
-    filesNaming: (commit, word) => {
-      const result = run(["git", "grep", "--no-color", "-z", "-l", "-F", "-w", "-e", word, commit, "--", ":(top)"]);
+    filesNaming: (commit, words) => {
+      const pattern = words.length === 1 ? ["-F", "-w", "-e", words[0]!] : ["-E", "-w", "-e", words.join("|")];
+      const result = run(["git", "grep", "--no-color", "--full-name", "-z", "-l", ...pattern, commit, "--", ":(top)"]);
       if (result.code === 1 && !result.stdout) return [];
       if (result.code !== 0) return undefined;
       return result.stdout.split("\0").filter(Boolean).map((hit) => hit.slice(commit.length + 1));
     },
+    text: (commit, path) => output(["git", "cat-file", "blob", `${commit}:${path}`]),
     isAncestor: (ancestor, commit) => run(["git", "merge-base", "--is-ancestor", ancestor, commit]).code === 0,
     message: (commit) => output(["git", "log", "-1", "--format=%B", commit]),
     inBase: (commit) => {

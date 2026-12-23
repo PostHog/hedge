@@ -226,6 +226,15 @@ describe("a push to a pull request past its review budget", () => {
     expect(await refusal(pr, "git push origin feature")).toContain(`- ${short(test)}: a change to a test that code imports: limits.test.ts, imported by app.ts`);
   });
 
+  test("is refused from a subfolder when a Python test it changes is imported by code there", async () => {
+    await fresh();
+    const shop = join(pr.repository, "shop");
+    mkdirSync(shop);
+    await pr.commit("shop/app.py", "from . import test_table\n");
+    await pr.commit("shop/test_table.py", "rows = 1\n");
+    expect(await refusal(pr, "git push origin feature", shop)).toContain("a change to a test that code imports: shop/test_table.py, imported by shop/app.py");
+  });
+
   test("passes an exact revert of a commit since the read, and refuses one that is not exact", async () => {
     await fresh();
     const code = await pr.commit("feature.txt", "greet each member\n");
