@@ -80,6 +80,48 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(existsSync(rule)).toBe(false);
   });
 
+  test.each([
+    "git@work:acme/nora-hedge.git",
+    "https://nora@github.com/acme/nora-hedge.git",
+    "ssh://git@ssh.github.com:443/acme/nora-hedge.git",
+    "https://git.example.org/acme/nora-hedge.git",
+    "multiple URLs",
+    "rewritten local path",
+  ])("stops before fetching an unverified profile origin (%s)", async (origin) => {
+    const home = temp.make("home-");
+    const args = ["--non-interactive", ...starter, "--devbox", "skip"];
+    expect((await hedgeSetup(home, args)).code).toBe(0);
+    const dir = profilePath(home);
+    if (origin === "multiple URLs") await spawnGit(dir, "config", "--add", "remote.origin.url", "/tmp/other");
+    else if (origin === "rewritten local path") {
+      await spawnGit(dir, "remote", "set-url", "origin", "/tmp/profile");
+      await spawnGit(dir, "config", "url.git@work:acme/.insteadOf", "/tmp/");
+    } else await spawnGit(dir, "remote", "set-url", "origin", origin);
+    const box = fakeMachine(home);
+    const exec = box.machine.exec;
+    let fetched = false;
+    box.machine.exec = async (cmd, opts) => {
+      if (cmd.includes("fetch")) {
+        fetched = true;
+        return { code: 1, output: "unexpected fetch", stdout: "" };
+      }
+      return exec(cmd, opts);
+    };
+    const result = await hedgeSetup(home, args, [], box);
+    expect(fetched).toBe(false);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("verify the profile origin");
+    expect(result.output).not.toContain(origin);
+  });
+
+  test("setup can still refresh a profile from a local repository", async () => {
+    const home = temp.make("home-");
+    const args = ["--non-interactive", ...starter, "--devbox", "skip"];
+    expect((await hedgeSetup(home, args)).code).toBe(0);
+    await spawnGit(profilePath(home), "remote", "set-url", "origin", githubRepo(home, "nora/nora-hedge"));
+    expect((await hedgeSetup(home, args)).code).toBe(0);
+  });
+
   test("a transfer redirect stops setup before fetching from the old personal URL", async () => {
     const home = temp.make("home-");
     const args = ["--non-interactive", ...starter, "--devbox", "skip"];
@@ -151,7 +193,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(result.output).toContain("base.profileOwner=own");
   });
 
-  test.each(["fetch ok", "https"])("recovery reloads remote changes after an expired GitHub login (%s)", async (transport) => {
+  test("recovery verifies the profile before fetching changes after an expired GitHub login", async () => {
     const home = temp.make("home-");
     const args = ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"];
     expect((await teamSetup(home, args)).code).toBe(0);
@@ -176,7 +218,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     box.machine.exec = async (cmd, options) => {
       if (cmd.join(" ") === "gh auth setup-git") expired = false;
       if (expired && cmd.join(" ") === "gh api user --jq .login") return { code: 1, output: "Sign in", stdout: "" };
-      if (expired && transport === "https" && cmd.includes("fetch")) return { code: 1, output: "fatal: Authentication failed", stdout: "" };
+      if (cmd.includes("fetch")) expect(expired).toBe(false);
       return exec(cmd, options);
     };
     const result = await hedgeSetup(home, ["--chat", "--devbox", "skip", "--remove", "pull-requests"], [], box, teamSource({ profileOrg: "acme" }));
@@ -193,7 +235,8 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     const box = fakeMachine(home);
     const exec = box.machine.exec;
     box.machine.exec = async (cmd, options) => {
-      if (cmd.join(" ") === "gh api user --jq .login" || cmd.includes("fetch") || cmd.includes("status") && cmd.includes("auth")) return { code: 1, output: "offline", stdout: "" };
+      expect(cmd).not.toContain("fetch");
+      if (cmd.join(" ") === "gh api user --jq .login" || cmd.includes("status") && cmd.includes("auth")) return { code: 1, output: "offline", stdout: "" };
       return exec(cmd, options);
     };
     const result = await hedgeSetup(home, args, [], box);

@@ -538,12 +538,24 @@ async function profilePolicy(machine: Machine, dir: string, repo: string, login:
 }
 
 export async function protectConfiguredProfile(machine: Machine, dir: string, choice?: string) {
-  const repo = await githubOrigin(machine, dir);
-  if (!repo) return true;
+  if (!existsSync(join(dir, ".git"))) return "local";
+  const origin = await machine.exec(["git", "-C", dir, "config", "--get-all", "remote.origin.url"]);
+  if (origin.code === 1) return "local";
+  // Git applies insteadOf rules before it fetches, even to local paths.
+  const destination = await machine.exec(["git", "-C", dir, "remote", "get-url", "--all", "origin"]);
+  const url = origin.stdout.replace(/\n$/, "");
+  const target = destination.stdout.replace(/\n$/, "");
+  const repo = githubRepoOf(url);
+  const local = (value: string) => value.startsWith("file:///") || (value.length > 0 && !value.includes(":"));
+  const identified = repo ? local(target) || githubRepoOf(target)?.toLowerCase() === repo.toLowerCase() : local(url) && local(target);
+  if (origin.code !== 0 || destination.code !== 0 || url.includes("\n") || target.includes("\n") || !identified) {
+    throw new Error("Hedge could not verify the profile origin. Set one origin URL in the form https://github.com/OWNER/REPO.git and check Git URL rewrites before running setup again.");
+  }
+  if (!repo) return "verified";
   const login = await github(machine).login().catch(() => undefined);
-  if (!login) return false;
+  if (!login) return "sign-in";
   await profilePolicy(machine, dir, repo, login, choice);
-  return true;
+  return "verified";
 }
 
 async function checkout(machine: Machine, home: string, dir: string, repo: string, protectedBranch?: string) {

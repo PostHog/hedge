@@ -83,18 +83,23 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   if (machine.profileDir) {
-    const verified = await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]);
-    let unreached = await fetchOrigin(box, options.home, machine.profileDir);
-    if (!verified && (unreached === undefined || /authentication failed|could not read (username|password)|invalid credentials/i.test(unreached))) {
-      const signIn = humanStep(githubSignIn(box, async () => {}), human);
-      if (await signIn.run() === "unanswered") return 2;
-      if (!(await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]))) throw new Error("GitHub could not verify the profile account. Run hedge setup again.");
-      unreached = await fetchOrigin(box, options.home, machine.profileDir);
-      if (unreached !== undefined) throw new Error(`Could not refresh the profile after sign-in: ${unreached}`);
+    const dir = machine.profileDir;
+    const verify = () => protectConfiguredProfile(box, dir, flags.set[ownerSetting]);
+    const origin = await verify();
+    if (origin === "sign-in" && flags.nonInteractive && !flags.chat) {
+      terminal.print(`  · GitHub could not verify the profile account. Setup goes on with the copy in ${dir}.`);
+    } else if (origin !== "local") {
+      if (origin === "sign-in") {
+        const signIn = humanStep(githubSignIn(box, async () => {}), human);
+        if (await signIn.run() === "unanswered") return 2;
+        if (await verify() !== "verified") throw new Error("GitHub could not verify the profile account. Run hedge setup again.");
+      }
+      const unreached = await fetchOrigin(box, options.home, dir);
+      if (unreached === undefined) await fastForward(box, dir);
+      else if (origin === "sign-in") throw new Error(`Could not refresh the profile after sign-in: ${unreached}`);
+      else terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${dir}.`);
     }
-    if (unreached !== undefined) terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${machine.profileDir}.`);
-    else await fastForward(box, machine.profileDir);
-    refuseLinks(machine.profileDir, `Your profile in ${machine.profileDir}`);
+    refuseLinks(dir, `Your profile in ${dir}`);
   }
   const savedProfile = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
   const progress = { done: (machine.setup?.done ?? []).filter((id) => id !== consentStepId), draft: savedProfile ? profileDraft(savedProfile) : withInferred(machine.setup ?? { done: [] }) };
