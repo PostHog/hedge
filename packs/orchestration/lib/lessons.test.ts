@@ -155,7 +155,7 @@ async function readRecords(): Promise<{ report: string[]; warnings: string[]; lo
         ] },
         "acme/maps#4": { body: "", comments: [ticketComment(4, [
           marker,
-          "PR: https://github.com/acme/app/pull/12, head abcdef1, draft",
+          "PR: https://github.com/acme/app/pull/95, head abcdef1, draft",
           "PR: acme/app#94",
           "PR:  https://github.com/acme/app/pull/93",
           "PR: https://github.com/../app/pull/92",
@@ -181,16 +181,16 @@ test("hedge lessons reads the PR: lines of every comment on a map's tickets and 
   expect(report.slice(0, -1)).toEqual(signals("this-box", log));
 });
 
-test("hedge lessons warns about each PR: line of a ticket comment that does not start with a pull request URL", async () => {
+test("hedge lessons warns about each PR: line of a ticket comment that does not start with a pull request URL and a space or the line's end", async () => {
   const { warnings } = await readRecords();
 
   const record = `https://github.com/${repository}/issues/4#c4`;
   const skipped = [
-    "PR: acme/app#94", "PR:  https://github.com/acme/app/pull/93", "PR: https://github.com/../app/pull/92",
+    "PR: https://github.com/acme/app/pull/95, head abcdef1, draft", "PR: acme/app#94", "PR:  https://github.com/acme/app/pull/93", "PR: https://github.com/../app/pull/92",
     "PR: https://github.com/acme/./pull/91", "PR: https://github.com/acme/app/pull/90/files", "PR: [acme/app#89](https://github.com/acme/app/pull/89)",
     "PR: https://github.com/acme/app/pull/12345678901", "PR: https://github.com/bad.owner/app/pull/81", "PR: acme/app#80",
   ];
-  expect(warnings).toEqual(skipped.map((line) => `Skipped "${line}" in the comment ${record}: a PR: line starts with a pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`));
+  expect(warnings).toEqual(skipped.map((line) => `Skipped "${line}" in the comment ${record}: a PR: line starts with a pull request URL, with a space before any text, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`));
 });
 
 test("hedge lessons names each closed implement ticket whose comments have no usable PR: line", async () => {

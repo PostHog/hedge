@@ -16,7 +16,7 @@ const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--ro
 const boldFailureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const bareFailureLine = /^\s*(?:[-*][\t\p{Zs}]+)?❌️?[\t\p{Zs}]+(\S(?:.*\S)?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
-const pullRequestLine = /^PR: https:\/\/github\.com\/([A-Za-z0-9-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})[,.;]?(?!\S)/;
+const pullRequestLine = /^PR: https:\/\/github\.com\/([A-Za-z0-9-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})(?!\S)/;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -76,7 +76,7 @@ function recordedPullRequests(comment: Comment, warn: Warn): string[] {
   return proseLines(comment.body).flatMap((line) => {
     const match = line.match(pullRequestLine);
     if (match) return [`${match[1]}/${match[2]}#${match[3]}`];
-    if (line.startsWith("PR:")) warn(`Skipped "${line.trimEnd()}" in the comment ${comment.url}: a PR: line starts with a pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`);
+    if (line.startsWith("PR:")) warn(`Skipped "${line.trimEnd()}" in the comment ${comment.url}: a PR: line starts with a pull request URL, with a space before any text, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`);
     return [];
   });
 }
