@@ -14,11 +14,12 @@ export type BoxSettings = {
   idleHours: number; reapDays: number; keepDirs: string[]; relayPort: number; httpsHost?: string; warmCommand?: string; proxy?: true;
 };
 
-export type PeerLinkInput = { url: string; alternateUrls: string[]; pairingCode: string; access: "full-access" };
+export type PeerLinkInput = { url: string; alternateUrls: string[]; pairingCode: string; access: "full-access" | "read-only" };
 
 export type PeerMachine = Clock & {
   home: string;
   self: string;
+  hubAlias: string;
   peers: string[];
   devboxes: string[];
   onPeer(alias: string, command: string, stdin?: string): Promise<Result>;
@@ -148,6 +149,7 @@ export function peerMachine(env: Env = Bun.env, home = homedir(), self = savedNa
   return {
     home,
     self,
+    hubAlias: hub,
     peers: peersOf(hub, devboxes, self).filter((alias) => !ownNames.includes(alias) && !isKeptForBoxes(alias)),
     devboxes,
     onPeer,
