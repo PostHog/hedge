@@ -5,7 +5,8 @@ import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { fakeMachine, githubRepo, hedgeSetup, protectRepo, pushedAnswers } from "./testing.ts";
+import { setup } from "./setup.ts";
+import { engineRoot, fakeMachine, githubRepo, hedgeSetup, protectRepo, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -193,7 +194,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(result.output).toContain("base.profileOwner=own");
   });
 
-  test("recovery verifies the profile before fetching changes after an expired GitHub login", async () => {
+  test.each(["sign-in", "account lookup", "fetch"])("preserves another machine's changes after a failed %s", async (failure) => {
     const home = temp.make("home-");
     const args = ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"];
     expect((await teamSetup(home, args)).code).toBe(0);
@@ -214,32 +215,59 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     await spawnGit(writer, "push", "-q");
     const box = fakeMachine(home, {}, { org: true });
     const exec = box.machine.exec;
-    let expired = true;
+    let failed = false;
+    let signedIn = false;
     box.machine.exec = async (cmd, options) => {
-      if (cmd.join(" ") === "gh auth setup-git") expired = false;
-      if (expired && cmd.join(" ") === "gh api user --jq .login") return { code: 1, output: "Sign in", stdout: "" };
-      if (cmd.includes("fetch")) expect(expired).toBe(false);
+      if (cmd.join(" ") === "gh auth setup-git") signedIn = true;
+      if (!failed && (failure === "fetch" ? cmd.includes("fetch") : cmd.join(" ") === "gh api user --jq .login")) {
+        failed = true;
+        return { code: 1, output: "offline", stdout: "" };
+      }
+      if (failure === "sign-in" && cmd.includes("fetch")) expect(signedIn).toBe(true);
       return exec(cmd, options);
     };
-    const result = await hedgeSetup(home, ["--chat", "--devbox", "skip", "--remove", "pull-requests"], [], box, teamSource({ profileOrg: "acme" }));
-    expect(result.code).toBe(0);
-    expect(expired).toBe(false);
-    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("guards");
-    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).not.toContain("pull-requests");
+    const mode = failure === "sign-in" ? "--chat" : "--non-interactive";
+    const result = await hedgeSetup(home, [mode, "--devbox", "skip", "--remove", "pull-requests"], [], box, teamSource({ profileOrg: "acme" }));
+    expect(failed).toBe(true);
+    const packs = (await pushedAnswers(home, "acme/nora-hedge")).packs;
+    expect(packs).toContain("guards");
+    if (mode === "--chat") {
+      expect(result.code).toBe(0);
+      expect(signedIn).toBe(true);
+      expect(packs).not.toContain("pull-requests");
+    } else {
+      expect(result.code).toBe(1);
+      expect(result.output).toContain("refresh your profile");
+      expect(packs).toContain("pull-requests");
+    }
   });
 
-  test("an offline rerun keeps the local profile without asking for a new login", async () => {
+  test("setup stops before using a different GitHub host for profile permissions", async () => {
+    const home = temp.make("home-");
+    const io = scripted([]);
+    const box = fakeMachine(home);
+    const code = await setup(["--non-interactive", ...starter], {
+      home, engineRoot, platform: "linux", terminal: io.terminal, machine: box.machine, apply: async () => 0, doctor: async () => 0,
+      env: { DO_NOT_TRACK: "1", GH_HOST: "git.example.org" },
+    });
+    expect(code).toBe(2);
+    expect(io.output()).toContain("GH_HOST");
+    expect(existsSync(profilePath(home))).toBe(false);
+  });
+
+  test.each(["--non-interactive", "--chat", "terminal"])("an offline rerun keeps the local profile without asking for a new login (%s)", async (mode) => {
     const home = temp.make("home-");
     const args = ["--non-interactive", ...starter, "--devbox", "skip"];
     expect((await hedgeSetup(home, args)).code).toBe(0);
     const box = fakeMachine(home);
+    box.machine.start = () => { throw new Error("Unexpected sign-in while offline"); };
     const exec = box.machine.exec;
     box.machine.exec = async (cmd, options) => {
       expect(cmd).not.toContain("fetch");
       if (cmd.join(" ") === "gh api user --jq .login" || cmd.includes("status") && cmd.includes("auth")) return { code: 1, output: "offline", stdout: "" };
       return exec(cmd, options);
     };
-    const result = await hedgeSetup(home, args, [], box);
+    const result = await hedgeSetup(home, mode === "terminal" ? [] : mode === "--chat" ? [mode] : args, [], box);
     expect(result.output).toContain("Setup goes on with the copy");
     expect(result.code).toBe(0);
   });

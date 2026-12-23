@@ -67,6 +67,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const catalog = await loadCatalog(options.engineRoot, [], options.home);
   try {
     flags = parseSetupFlags(args);
+    if (env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com") throw new FlagError("Hedge setup needs GH_HOST to match github.com before checking profile permissions.");
     const raw = flags.set[ownerSetting];
     if (raw !== undefined) {
       const setting = catalog.packs.flatMap((pack) => pack.manifest.settings ?? []).find((item) => item.key === ownerSetting);
@@ -82,11 +83,17 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
+  let cached = false;
+  const requireRefresh = () => {
+    if (cached) throw new Error("Hedge could not refresh your profile. Run setup again when connected before saving changes.");
+  };
   if (machine.profileDir) {
     const dir = machine.profileDir;
     const verify = () => protectConfiguredProfile(box, dir, flags.set[ownerSetting]);
     const origin = await verify();
-    if (origin === "sign-in" && flags.nonInteractive && !flags.chat) {
+    const editing = hasPicks(flags) || flags.plan || Object.keys(flags.set).length || !machine.setup?.done.includes("profile");
+    if (origin === "sign-in" && (!editing || (flags.nonInteractive && !flags.chat))) {
+      cached = true;
       terminal.print(`  · GitHub could not verify the profile account. Setup goes on with the copy in ${dir}.`);
     } else if (origin !== "local") {
       if (origin === "sign-in") {
@@ -97,7 +104,10 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       const unreached = await fetchOrigin(box, options.home, dir);
       if (unreached === undefined) await fastForward(box, dir);
       else if (origin === "sign-in") throw new Error(`Could not refresh the profile after sign-in: ${unreached}`);
-      else terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${dir}.`);
+      else {
+        cached = true;
+        terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${dir}.`);
+      }
     }
     refuseLinks(dir, `Your profile in ${dir}`);
   }
@@ -269,6 +279,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     pushed: (step) => ({
       ...step,
       async run() {
+        requireRefresh();
         const outcome = await step.run();
         if (outcome !== "unanswered" && machine.profileDir) await saveSettings(box, machine.profileDir, progress.draft.settings ?? {});
         return outcome;
@@ -291,6 +302,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const topology: Topology = { ...savedProfile, devboxes: [...(savedProfile?.devboxes ?? []), ...(machine.devboxes ?? [])] };
   const steps = () => [...usage.steps(), ...setupSteps(context, machine, topology, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   if (steps().some((step) => step.id === "inbox" && !progress.done.includes(step.id))) progress.done = reopen(progress.done, answersChanged);
+  if (!progress.done.includes("profile")) requireRefresh();
   const timings = openTimings(options.home, clock.now(), unfinished);
   let failedStep: string | undefined;
   try {
