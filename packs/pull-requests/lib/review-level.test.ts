@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameS
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, strand, type Checkout } from "./proof-testing.ts";
-import { derivedLevel, reviewLevel } from "./review-level.ts";
+import { derivedLevel, levelQuestion, reviewLevel } from "./review-level.ts";
 
 afterEach(cleanFixtures);
 
@@ -396,4 +396,9 @@ test("a callout with a long run of blank lines derives its level in one pass", (
 
 test("a callout with a long line of asterisks derives its level in one pass", () => {
   expect(derivedLevel(`<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:** non-critical\n\n${"*".repeat(256_000)}\n<!-- /merge-risk -->\n`)).toMatchObject({ level: "low" });
+});
+
+test("the level help quotes the question whose answer counts", async () => {
+  const help = (await (await checkout()).hedge("level", "--help")).output;
+  expect(help).toContain(`changes the derived level: ask "${levelQuestion({ repository: "<owner/repo>", pr: 1 }).replace("#1", "#<n>")}"`);
 });

@@ -8,7 +8,6 @@ const whoByMark: Record<string, string> = {
   "👤": "👤 Human", "👍": "👍 Accepted default", "🤖": "🤖 Agent", "✅": "✅ Old mark (retired 2026-11-13)",
 };
 const oldMark = whoByMark["✅"]!;
-const humanMarks = ["👤", "👍"] as const;
 const whoOrder = Object.values(whoByMark);
 const decisionLine = /^\s*[-*]\s*(👤|👍|🤖|✅)️?[\u{1F3FB}-\u{1F3FF}]?\s+\*\*(.+?)\*\*\s*(\S.*?)\s*$/u;
 
@@ -25,7 +24,7 @@ export async function readDecisions(ref: MapRef, fetchIssue: FetchIssue, fetchDi
     ...decisionsInComments(mapDiscussion.comments, "map"),
     ...ticketDecisions,
   ]));
-  return [...table(decisions), "", involvement(decisions)].join("\n");
+  return table(decisions).join("\n");
 }
 
 async function decisionsOnTicket(ticket: Ticket, fetchDiscussion: FetchDiscussion): Promise<Decision[]> {
@@ -69,13 +68,6 @@ function table(decisions: Decision[]): string[] {
 
 function row({ question, answer, who, where }: Decision): string {
   return `| ${tableCell(question)} | ${tableCell(answer)} | ${who} | ${where} |`;
-}
-
-function involvement(decisions: Decision[]): string {
-  const counts = humanMarks.map((mark) => ({ mark, amount: decisions.filter((decision) => decision.who === whoByMark[mark]).length }));
-  const total = counts.reduce((sum, { amount }) => sum + amount, 0);
-  if (!total) return "Involvement: no human decisions.";
-  return `Involvement: ${total} human decision${total === 1 ? "" : "s"}, ${counts.filter(({ amount }) => amount).map(({ mark, amount }) => `${amount} ${mark}`).join(" and ")}.`;
 }
 
 export async function runDecisions(args: string[], io: MapIo): Promise<number> {
