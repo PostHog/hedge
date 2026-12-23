@@ -24,8 +24,8 @@ describe("the Orchestration pack", () => {
   test("adds its rules after the Pull requests pack", () => {
     const result = withPack();
     const agents = fileContent(result, ".agents/AGENTS.md");
-    expect(agents.indexOf("# Orchestration")).toBeGreaterThan(agents.indexOf("# Pull requests"));
-    expect(agents.slice(agents.indexOf("# Orchestration"))).toMatchSnapshot();
+    expect(agents.indexOf("# Threads")).toBeGreaterThan(agents.indexOf("# Pull requests"));
+    expect(agents.slice(agents.indexOf("# Threads"))).toMatchSnapshot();
   });
 
   test("directs the owning thread to the same handback procedure during a wait", () => {

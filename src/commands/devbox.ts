@@ -47,7 +47,7 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     },
   };
   let left: LeftStep[] = [];
-  const steps = () => [...devboxSteps(host, { terminal, packs: context.plan.packs.map((pack) => pack.name), machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge machine add ${host}`, register, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) }), hub.link];
+  const steps = () => [...devboxSteps(host, { localMachine: machineFile, terminal, packs: context.plan.packs.map((pack) => pack.name), machine: context.machine, nonInteractive: false, plan: context.plan.ai, models: context.plan.models, profile: () => profileForBox(context.machine, machineFile.profileDir), rerun: `hedge machine add ${host}`, register, leftForYou: (steps) => (left = [...left, ...steps]), ...(context.plan.engineRoot ? { engineRoot: context.plan.engineRoot } : {}) }), hub.link];
   machineFile.setup = { ...machineFile.setup, done: [...(machineFile.setup?.done ?? []).filter((id) => !isStepOf(host, id)), startedId(host)] };
   await remember();
   try {

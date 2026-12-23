@@ -54,9 +54,16 @@ const busy = (child: ShellThread) => Boolean(child.activeRunId || child.pendingR
 
 export const isSnoozed = (thread: ShellThread, now = Date.now()) => Boolean(thread.snoozedUntil && Date.parse(thread.snoozedUntil) > now);
 
-export function needsUserAction(thread: Pick<ShellThread, "pendingBackgroundTasks">, after?: string | null): boolean {
-  return (thread.pendingBackgroundTasks ?? []).some((task) => task.needsUserAction === true
-    && (!after || !task.needsUserActionAt || Date.parse(task.needsUserActionAt) > Date.parse(after)));
+export function needsUserAction(thread: ShellThread, after?: string | null, tasks = thread.pendingBackgroundTasks): boolean {
+  const marked = tasks?.filter((task) => task.needsUserAction === true);
+  if (!marked?.length) return false;
+  if (!after) return true;
+  const request = thread.pendingRuntimeRequest as { kind?: string; createdAt?: string } | null;
+  let newest = request?.kind === "user_input" ? request.createdAt : undefined;
+  for (const { needsUserActionAt } of marked) {
+    if (needsUserActionAt && (!newest || needsUserActionAt > newest)) newest = needsUserActionAt;
+  }
+  return !newest || !(Date.parse(newest) <= Date.parse(after));
 }
 
 export const childNeedsUserAction = (threads: ShellThread[], parent: ShellThread) =>

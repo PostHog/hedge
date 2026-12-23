@@ -233,12 +233,26 @@ describe("the hidden thread check", () => {
     expect(await stop()).toMatchObject({ decision: "block" });
   });
 
-  test("only a new action brings a snoozed thread back", async () => {
+  test("a snooze uses the newest known action time, even when another action is undated", async () => {
     const snooze = { snoozedAt: "2026-12-01T12:00:00Z", snoozedUntil: "2999-01-01T00:00:00Z" };
     const action = (needsUserActionAt: string) => ({ kind: "monitor", awaited: true, needsUserAction: true, needsUserActionAt });
+    const undated = { kind: "command", awaited: true, needsUserAction: true };
     const first = action(snooze.snoozedAt);
+    const older = action("2026-12-01T11:00:00Z");
+    expect(await check({ ...snooze, pendingBackgroundTasks: [undated] })).toBeUndefined();
+    expect(await check({ ...snooze, pendingBackgroundTasks: [undated, older] })).toMatchObject({ decision: "block" });
+    expect(await check({ ...snooze, pendingBackgroundTasks: [older, undated] })).toMatchObject({ decision: "block" });
     expect(await check({ ...snooze, pendingBackgroundTasks: [first] })).toMatchObject({ decision: "block" });
     expect(await check({ ...snooze, pendingBackgroundTasks: [first, action("2026-12-01T12:01:00Z")] })).toBeUndefined();
+  });
+
+  test("an open card and a marked task share the same snooze cutoff", async () => {
+    const snooze = { snoozedAt: "2026-12-01T12:00:00Z", snoozedUntil: "2999-01-01T00:00:00Z" };
+    const pendingRuntimeRequest = { id: "question", kind: "user_input", createdAt: "2026-12-01T11:00:00Z" };
+    const task = { kind: "command", awaited: true, needsUserAction: true };
+    expect(await check({ ...snooze, pendingRuntimeRequest, pendingBackgroundTasks: [task] })).toMatchObject({ decision: "block" });
+    pendingRuntimeRequest.createdAt = "2026-12-01T13:00:00Z";
+    expect(await check({ ...snooze, pendingRuntimeRequest, pendingBackgroundTasks: [{ ...task, needsUserActionAt: snooze.snoozedAt }] })).toBeUndefined();
   });
 
   test("blocks a prose question while Claude runs a background agent", async () => {

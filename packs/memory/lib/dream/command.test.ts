@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
 import type { Result } from "../../../hub/lib/process.ts";
-import type { Digest } from "./digest.ts";
+import { digestLines, inboxDir, type Digest } from "./digest.ts";
+import { logShown, repoIndexPath } from "../notes.ts";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import { quote } from "../../../hub/lib/machine.ts";
 import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, failureOf, modelAnalyst, modelAsk, reasonOf, render, type Analyst, type Spawn } from "./analyze.ts";
@@ -80,6 +81,86 @@ test("collect runs only on the hub", async () => {
   await expect(dreamCommand(["collect"], io(home).io)).rejects.toThrow("runs only on the hub");
 });
 
+test("collect attributes sessions to the peer, keeps only supported fields and skips invalid records", async () => {
+  const home = hubHome();
+  const good = { ...digest({ machine: "other-host" }), extra: "unrecognized" };
+  const malformed = digest({ session: "s-2", memoryReads: ["not a memory file"] });
+  const { io: dream, printed } = io(home, { peers: () => ["devbox-1"], onPeer: async () => ok(line(good) + line(malformed)) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  const dir = join(printed[0]!, "digests");
+  const files = readdirSync(dir);
+  expect(files).toHaveLength(1);
+  expect(JSON.parse(readFileSync(join(dir, files[0]!), "utf8"))).toEqual(digest());
+  expect(readFileSync(join(printed[0]!, "collect.md"), "utf8")).toContain("Not reached: none.");
+});
+
+test.each(["café", "my project"])("collect preserves the index for %s and normalizes memory reads", async (repo) => {
+  const peer = temp.make("dream-peer-");
+  const base = { sessionId: "s-1", timestamp: "2026-11-05T03:00:00Z", cwd: join(peer, "dev", repo) };
+  const read = { type: "tool_use", id: "read", name: "Read", input: { file_path: "~/.agents/memory/./MEMORY.md" } };
+  writeHome(peer, { ".claude/projects/-app/s-1.jsonl": [
+    JSON.stringify({ type: "assistant", message: { content: "No timestamp yet" } }),
+    JSON.stringify({ ...base, type: "user", message: { content: "Read the index" } }),
+    JSON.stringify({ ...base, type: "assistant", message: { content: [read] } }),
+  ].join("\n") });
+  logShown(peer, { session: "s-1", via: "index", note: repoIndexPath(repo) });
+  const text = digestLines(peer, "peer", now - 86_400_000, now, {});
+  expect(JSON.parse(text).memoryReads).toEqual(["./MEMORY.md"]);
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(text) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  const dir = join(printed[0]!, "digests");
+  expect(readdirSync(dir)).toHaveLength(1);
+  const saved = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"));
+  expect(saved.memoryReads).toEqual(["MEMORY.md"]);
+  expect(saved.indexesLoaded).toEqual([repoIndexPath(repo)]);
+  expect(await dreamCommand(["analyze", printed[0]!], dream)).toBe(0);
+  expect(readFileSync(join(printed[0]!, "findings.md"), "utf8")).toContain(`Session: peer claude s-1 (${repo})`);
+});
+
+test("analysis renders repository names as text without links, mentions or formatting controls", async () => {
+  const item = digest({ repo: "app [demo](url) https://example.org @name \u202etest" });
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(line(item)) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(await dreamCommand(["analyze", printed[0]!], dream)).toBe(0);
+  const report = readFileSync(join(printed[0]!, "findings.md"), "utf8");
+  expect(report).toContain("Session: peer claude s-1 (app ");
+  expect(report).not.toContain("https://");
+  expect(report).not.toContain("@name");
+  expect(report).not.toContain("[demo](url)");
+  expect(report).not.toContain("\u202e");
+  expect(Bun.markdown.html(report)).toContain("Session: peer claude s-1 (app [demo](url) https://example.org @name �test)");
+});
+
+test("collect refuses paths outside memory and invalid index names", async () => {
+  const records = ["/root.md", "tech/../../outside.md", "bad\nname.md", "bad//name.md", "..\\outside.md"];
+  const text = records.map((path) => line(digest({ indexesLoaded: [path] }))).join("");
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(text) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(readdirSync(join(printed[0]!, "digests"))).toEqual([]);
+});
+
+test("collect skips partially malformed digests and keeps unrelated sessions", async () => {
+  const broken = { ...digest({ session: "bad" }), entries: [digest().entries[0], { role: "assistant", text: "missing time" }] };
+  const text = [broken, digest({ session: "missing-start", startedAt: undefined }), digest()].map((item) => JSON.stringify(item)).join("\n");
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(text) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(readdirSync(join(printed[0]!, "digests"))).toEqual(["peer-claude-s-1-20261104110000.json"]);
+});
+
+test("collect accepts older digests without optional arrays and attributes saved boxes to their inbox file", async () => {
+  const home = hubHome();
+  const older = { ...digest(), skills: undefined, memoryWrites: undefined };
+  const { io: dream, printed } = io(home, { peers: () => ["devbox-1"], onPeer: async () => ok(JSON.stringify(older)) });
+  const inbox = inboxDir(home, dream.env);
+  mkdirSync(inbox, { recursive: true });
+  writeFileSync(join(inbox, "box-a-123.jsonl"), line(digest({ session: "saved" })));
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  const dir = join(printed[0]!, "digests");
+  const items = readdirSync(dir).map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")));
+  expect(items).toContainEqual(digest());
+  expect(items).toContainEqual(digest({ session: "saved", machine: "box-a" }));
+});
+
 test("collect reads the hub, every peer over SSH with the engine launcher, and the running boxes, keeps the longest copy of a session, and names what it could not reach", async () => {
   const home = hubHome();
   writeHome(home, { ".claude/projects/-app/h-1.jsonl": JSON.stringify({ type: "user", sessionId: "h-1", cwd: join(home, "dev/app"), timestamp: "2026-11-05T03:00:00Z", message: { role: "user", content: "On the hub" } }) });
@@ -98,6 +179,20 @@ test("collect reads the hub, every peer over SSH with the engine launcher, and t
   expect(files).toEqual(["box-a-claude-s-1-20261104120000.json", "hub-host-claude-h-1-20261105030000.json"]);
   expect(JSON.parse(readFileSync(join(run, "digests", files[0]!), "utf8")).entries.map((entry: { text: string }) => entry.text)).toEqual(["Fix it", "Fixed.", "More"]);
   expect(said.join("\n")).toContain("Not reached: devbox-2 (exit 255: ssh: connect timed out); box-b (exit 1)");
+});
+
+test("collect accepts SSH user names and continues past a bad source", async () => {
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["bad/name", "me@devbox"], onPeer: async () => ok(line(digest())) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(readdirSync(join(printed[0]!, "digests"))).toEqual(["me@devbox-claude-s-1-20261104110000.json"]);
+  expect(readFileSync(join(printed[0]!, "collect.md"), "utf8")).toContain("invalid source");
+});
+
+test("a newer copy with no usable user message cannot displace a valid session", async () => {
+  const damaged = digest({ endedAt: "2026-11-04T12:00:00Z", entries: [{ role: "user", text: "hi", at: "" }, digest().entries[1]!] });
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["devbox-1"], onPeer: async () => ok(line(digest()) + line(damaged)) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(readdirSync(join(printed[0]!, "digests"))).toEqual(["devbox-1-claude-s-1-20261104110000.json"]);
 });
 
 test("collect skips the boxes when the Boxes workflow is off", async () => {
