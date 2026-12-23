@@ -6,6 +6,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `hedge lessons` finds pull requests in every ticket comment
+
+- `hedge lessons` reads `PR:` lines from every comment on a map's tickets, not
+  only lane records, and accepts text after the URL and a space. It still warns
+  about a `PR:` line it cannot read.
+- When a closed `implement` ticket names no pull request, the report says
+  `partly checked` instead of `none`, and lists the tickets it did not check.
+
 ### T3 shows when a task needs you
 
 - When a sign-in needs you, agents with T3's action flag can mark the

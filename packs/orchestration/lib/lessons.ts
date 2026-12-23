@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isReviewName, ledgerRoot } from "../../pull-requests/lib/proof-store.ts";
 import {
-  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, isLaneRecord, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
+  descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
   type Comment, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef, type Ticket,
 } from "./wayfinder.ts";
 
@@ -16,7 +16,7 @@ const usage = "Usage: hedge lessons <map URL | owner/repo#number | number> [--ro
 const boldFailureLine = /^\s*[-*]\s*❌️?\s+\*\*(.+?)\*\*\s*(.+?)\s*$/u;
 const bareFailureLine = /^\s*(?:[-*][\t\p{Zs}]+)?❌️?[\t\p{Zs}]+(\S(?:.*\S)?)\s*$/u;
 const pullRequestKey = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/g;
-const pullRequestLine = /^PR: https:\/\/github\.com\/([A-Za-z0-9-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})$/;
+const pullRequestLine = /^PR: https:\/\/github\.com\/([A-Za-z0-9-]+)\/((?!\.\.?\/)[\w.-]+)\/pull\/([1-9]\d{0,9})(?!\S)/;
 const settledRollouts = new Set(["rolled-back", "holding"]);
 
 type Failure = { tried: string; happened: string; where: string };
@@ -37,19 +37,16 @@ export async function readLessons(ref: MapRef, fetchIssue: FetchIssue, fetchDisc
   };
   boardKeys(map.body).forEach(addKey);
   const unrecorded: Ticket[] = [];
-  let laneRecords = 0;
   for (const ticket of await descendants(await fetchIssue(ref.owner, ref.repo, ref.number), fetchIssue)) {
     const [owner, repo] = splitRepository(ticket.repository);
     const { comments } = await fetchDiscussion(owner, repo, ticket.number);
     failures.push(...failuresInComments(comments, `#${ticket.number}`));
-    const records = comments.filter(isLaneRecord);
-    laneRecords += records.length;
-    const ticketKeys = records.flatMap((record) => recordedPullRequests(record, warn));
+    const ticketKeys = comments.flatMap((comment) => recordedPullRequests(comment, warn));
     ticketKeys.forEach(addKey);
     if (!ticketKeys.length && ticket.state === "CLOSED" && ticketType(ticket) === "implement") unrecorded.push(ticket);
   }
   const pullRequests = [...keys.values()].map((value) => ({ repo: value.split("#")[0]!, pr: Number(value.split("#")[1]) }));
-  return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests)), ...laneRecords ? unrecordedLine(unrecorded) : []].join("\n");
+  return [...failureTable(failures), "", ...signalLines(pullRequests, await signals(pullRequests), unrecorded)].join("\n");
 }
 
 function failuresInComments(comments: Comment[], label: string): Failure[] {
@@ -75,11 +72,11 @@ function boardKeys(mapBody: string): string[] {
   return [...board.matchAll(pullRequestKey)].map((match) => `${match[1]}#${match[2]}`);
 }
 
-function recordedPullRequests(record: Comment, warn: Warn): string[] {
-  return record.body.split(/\r?\n/).flatMap((line) => {
+function recordedPullRequests(comment: Comment, warn: Warn): string[] {
+  return proseLines(comment.body).flatMap((line) => {
     const match = line.match(pullRequestLine);
     if (match) return [`${match[1]}/${match[2]}#${match[3]}`];
-    if (line.startsWith("PR:")) warn(`Skipped "${line}" in the lane record ${record.url}: a PR: line holds one bare pull request URL, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`);
+    if (line.startsWith("PR:")) warn(`Skipped "${line.trimEnd()}" in the comment ${comment.url}: a PR: line starts with a pull request URL, with a space before any text, in the form PR: https://github.com/<owner>/<repo>/pull/<number>.`);
     return [];
   });
 }
@@ -90,21 +87,23 @@ function unrecordedLine(tickets: Ticket[]): string[] {
     const [owner, repo] = splitRepository(ticket.repository);
     return `[#${ticket.number}](${issueLink({ owner, repo, number: ticket.number })})`;
   });
-  return [`- No lane record of the closed implement tickets ${links.join(", ")} has a usable PR: line.`];
+  return [`- Not checked: no comment on the closed implement tickets ${links.join(", ")} has a usable PR: line, so this report may miss their pull requests.`];
 }
 
-function signalLines(pullRequests: PullRequest[], signals: Signals): string[] {
-  if (!pullRequests.length) return ["No stack PRs in the lane records of the map's tickets or on its Stacks board."];
+function signalLines(pullRequests: PullRequest[], signals: Signals, unrecorded: Ticket[]): string[] {
+  if (!pullRequests.length) return ["No stack PRs in the PR: lines of the map's tickets or on its Stacks board.", ...unrecordedLine(unrecorded)];
   const unreviewed = pullRequests.filter((pr) => !signals.review(pr).rounds);
   const lines = pullRequests.flatMap((pr) => {
     const { rounds } = signals.review(pr);
     const parts = [...rounds > 2 ? [`${rounds} review rounds`] : [], ...signals.rollouts(pr)];
     return parts.length ? [`- ${key(pr)}: ${parts.join("; ")}`] : [];
   });
+  const quiet = unrecorded.length ? "- partly checked: no stack PR found" : "- none: no stack PR";
   return [
     `PR signals from ${signals.sources.join(" and ")}:`,
-    ...lines.length || unreviewed.length === pullRequests.length ? lines : ["- none: no stack PR took more than two review rounds or had a hold or a rollback."],
+    ...lines.length || unreviewed.length === pullRequests.length ? lines : [`${quiet} took more than two review rounds or had a hold or a rollback.`],
     ...unreviewed.length ? [`- No proof ledger on this machine has ${unreviewed.map(key).join(", ")}.`] : [],
+    ...unrecordedLine(unrecorded),
   ];
 }
 
