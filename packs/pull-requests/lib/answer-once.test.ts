@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
 import { isRoundCardFor, mergeCardIn } from "./pr-card.ts";
-import { checkout, cleanFixtures, graded, hubAt, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, gapCard, graded, hubAt, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
 import { levelCardChoice } from "./review-level.ts";
 
 afterEach(cleanFixtures);
@@ -288,7 +288,7 @@ test("the card with the gaps names the agent's gaps the merge hook still holds, 
   const { pr, head } = await reviewed("live-run,prod-shape");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
   const gapId = "d-0a1b2c3d";
-  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
+  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: gapCard(pr.home, "live-run"), answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n`);
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
   const card = printedCard(await gateOutput(pr));
@@ -306,7 +306,7 @@ test("after the agent's gap that a pass counted is voided, the card with the gap
   const { pr, head } = await reviewed("live-run");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
   const gapId = "d-0a1b2c3d";
-  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
+  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: gapCard(pr.home, "live-run"), answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n`);
   expect((await pr.hedge("gate")).code).toBe(0);
   await pr.decide("void", gapId, "--reason", "the agent had no grant");

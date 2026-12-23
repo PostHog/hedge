@@ -3,8 +3,8 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { mergeCardGate } from "../../guards/hooks/merge-gate.ts";
 import { recordSlackStart } from "../../base/lib/slack-started.ts";
-import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
+import { gateEngineVersion, ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
+import { gapCard, checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -32,7 +32,7 @@ async function withHeldGap() {
   await passing(pr);
   await pr.hedge("require", "--kinds", "prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
-  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", `Accept the prod-shape gap? example/product#42: ${reason}`, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapCard(pr.home, "prod-shape"), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
   const id = /\[(d-[0-9a-f]+)\]/.exec(decided.output)![1]!;
   return { pr, id, head: await pr.git("rev-parse", "HEAD") };
 }
@@ -54,7 +54,7 @@ const keepOpen = async (pr: Checkout, at: { repository: string; pr: number }, he
 };
 
 const lowerGatePass = (pr: Checkout, agentGaps: string[], onEnd: boolean) =>
-  appendFileSync(ledgerPath(pr.home), `${JSON.stringify({ type: "gate", engineVersion: "gate-v1", base: "main", repository: lower.repository, pr: lower.pr, commit: lowerHead, passed: true, machine: "box", at: "2026-10-25T11:00:00Z", landed: false, ...onEnd ? { onEnd: true } : {}, agentGaps, seenGaps: [] })}\n`);
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify({ type: "gate", engineVersion: gateEngineVersion, base: "main", repository: lower.repository, pr: lower.pr, commit: lowerHead, passed: true, machine: "box", at: "2026-10-25T11:00:00Z", landed: false, ...onEnd ? { onEnd: true } : {}, agentGaps, seenGaps: [] })}\n`);
 
 const githubFile = (pr: Checkout, name: string) => join(pr.repository, "../github", name);
 

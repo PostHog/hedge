@@ -1,12 +1,12 @@
 import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, gapCardRef, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireRoundChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, saveProof, startReview, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type GapProof, type ProofSummary } from "./proof.ts";
+import { askGap, gapCardRef, namesRecord, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireRoundChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, saveProof, startReview, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type GapProof, type ProofSummary } from "./proof.ts";
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
 import { fold, gateEngineVersion, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent } from "./decision-ledger.ts";
-import { LedgerUnavailable } from "./decision-store.ts";
+import { LedgerUnavailable, type DecisionLedger } from "./decision-store.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, rememberingThreads, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
@@ -483,17 +483,17 @@ list the standing rules.`,
   },
   gap: {
     usage: "gap --kind <kind> --reason <why it could not run>",
-    summary: `Record why an owed proof could not run. It prints a question that names the gap kind and the PR, with the
-options "Accept the gap" and "Keep the gap open". Ask it with your question tool. When the user chooses "Accept the
-gap", record their answer with hedge decision record --mark 👤 --class proof-gap --kind <kind> --pr <owner/repo#n>:
-it lands in the decision ledger and the gate counts it. A gap recorded again, such as with another reason, keeps
-its acceptance. An agent's own 🤖 decision covers every kind on a graded PR in mode auto or
+    summary: `Record why an owed proof could not run. It prints a question that names the gap kind, its record and the PR,
+"Accept the <kind> (<record>) gap? <owner/repo#n>: <reason>", with the options "Accept the gap" and "Keep the gap
+open". Ask it with your question tool. When the user chooses "Accept the gap", record their answer with hedge decision
+record --mark 👤 --class proof-gap --kind <kind> --pr <owner/repo#n>: it lands in the decision ledger and the gate
+counts it for that record only. A gap recorded again, even with the same reason, is a new record and needs a new
+answer to its new card. An agent's own 🤖 decision covers every kind on a graded PR in mode auto or
 full, and none in mode supervised. A standing
 rule (hedge proof standing) covers the kinds it still takes. The user's acceptance settles the kind: the gate then
 ignores that kind's evidence, and the judge does not see it. Kind ci records that CI cannot run on HEAD, such as on
 a fork PR. Kind panel records that the PR runs no qa-swarm panel under an exception in the user's rules; once
-accepted, any finished review at HEAD covers it. A judge gap counts only decisions made after it was recorded on
-HEAD. In mode auto or full, it prints the hedge decision record --mark 🤖
+accepted, any finished review at HEAD covers it. A gap acceptance counts only for the gap record its card named. In mode auto or full, it prints the hedge decision record --mark 🤖
 command instead, unless the PR is ungraded or the user keeps the gap owed.`,
     examples: ["hedge proof gap --kind prod-shape --reason 'No production read access'"],
     options: ["--kind", "--reason", "--accept", "--thread"],
@@ -504,11 +504,12 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
       const { mode } = await context.modes(identity().repository);
       const gap = await recordGap(context.home, identity(), kind, reason, context.now?.());
       context.print(JSON.stringify(gap));
+      if (await voidPassedGates(identity(), context, ledgerOf(context))) context.print(`gate: a ${kind} gap recorded at ${identity().commit.slice(0, 7)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
       const autonomy = autonomyOf(mode, () => gradeAt(identity(), context));
       const decisions = autonomy === "end" ? await readDecisions(ledgerOf(context)) : [];
-      const afterGap = Array.isArray(decisions) ? decisions.filter((decision) => kind !== "judge" || decision.at >= gap.recordedAt) : undefined;
-      const owed = afterGap && keptOwed(afterGap, identity(), kind) && !usersAcceptance(afterGap, identity(), kind);
-      context.print(askGap(identity(), kind, reason, afterGap && !owed ? autonomy : "ask"));
+      const bound = Array.isArray(decisions) ? decisions.filter((decision) => namesRecord(decision, kind, gap)) : undefined;
+      const owed = bound && keptOwed(bound, identity(), kind) && !usersAcceptance(bound, identity(), kind);
+      context.print(askGap(identity(), kind, gap, bound && !owed ? autonomy : "ask"));
       return 0;
     },
   },
@@ -974,6 +975,22 @@ async function withLevelLock<T>(reviews: string, head: ProofIdentity, context: C
   const level = levelLockDirectory(context.home, head);
   await mkdir(level, { recursive: true, mode: 0o700 });
   return withRoundLock(reviews, lock, () => withRoundLock(level, lock, step));
+}
+
+async function voidPassedGates(head: ProofIdentity, context: CommandContext, ledger: DecisionLedger) {
+  const unshared = (why: string) => new Error(`The gap is recorded, but the failed gate rows that void its passes are on this machine only: ${why}. Run the same hedge proof gap command again once the shared decision ledger answers`);
+  const fetched = await ledger.sync?.();
+  if (fetched && !fetched.shared) throw unshared(fetched.why);
+  const voided = new Set<string>();
+  for (;;) {
+    const latest = new Map<string, number>();
+    for (const event of await ledger.read()) if (event.type === "gate" && event.passed && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr && !voided.has(event.commit)) latest.set(event.commit, Math.max(latest.get(event.commit) ?? -Infinity, Date.parse(event.at) || -Infinity));
+    if (!latest.size) return voided.size > 0;
+    const now = (context.now?.() ?? new Date()).getTime();
+    const outcome = await ledger.append(...[...latest].map(([commit, passedAt]) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at: new Date(Math.max(now, passedAt)).toISOString() })));
+    if (outcome && !outcome.shared) throw unshared(outcome.why);
+    for (const commit of latest.keys()) voided.add(commit);
+  }
 }
 
 async function setLevel(head: ProofIdentity, words: string[], options: Map<string, string>, context: CommandContext) {

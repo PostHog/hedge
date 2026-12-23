@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runIn } from "./pr-ci.ts";
 import { diffSize } from "./proof-checkout.ts";
-import { checkout, cleanFixtures, graded, inMode, reviewHead as reviewPanel, type Checkout } from "./proof-testing.ts";
+import { gapCard, checkout, cleanFixtures, graded, inMode, reviewHead as reviewPanel, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -63,7 +63,7 @@ async function grownPr() {
 }
 
 const agentAccepts = (pr: Checkout, kind: string) => pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42",
-  "--question", `Accept the ${kind} gap?`, "--answer", "Accept it", "--rejected", "Run it", "--reason", "Nothing to walk");
+  "--question", gapCard(pr.home, kind), "--answer", "Accept it", "--rejected", "Run it", "--reason", "Nothing to walk");
 
 const decisionId = (pr: Checkout) => pr.decide("list", "--pr", "example/product#42").then(({ output }) => /\[(d-[0-9a-f]+)\]/.exec(output)![1]!);
 

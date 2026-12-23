@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { proofCommand, type ProofContext } from "./proof-cli.ts";
+import { gapQuestion, prDirectory, type Gap } from "./proof.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
@@ -286,7 +287,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const thread = "mcp:thread-1";
   const say = (text: string, answered = "Shall I run one more round?", id = `message-${words.length + 1}`) => words.push({ thread, id, text, answered, at: clock.now.toISOString(), source: "typed" });
   const choose = (option: string, question = "Run one more review round? example/product#42: the review budget is spent.") => words.push({ thread, id: `request-${words.length + 1}:0`, text: option, answered: question, at: clock.now.toISOString(), source: "question" });
-  const chooseGap = (kind: string, reason: string, option = "Accept the gap", number = 42) => choose(option, `Accept the ${kind} gap? example/product#${number}: ${reason}`);
+  const chooseGap = (kind: string, reason: string, option = "Accept the gap", number = 42) => choose(option, gapCard(home, kind, reason, number));
   const threadWords = async (name: string) => {
     if (name !== "thread-1" && name !== thread) throw new Error(`No thread ${name}`);
     return words;
@@ -565,7 +566,8 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   const lines = () => remote.lines();
   const append = (...events: object[]) => { remote.append(...events); forget(); };
   const rewrite = (text: string) => { remote.write(text); forget(); };
-  return { state, lines, append, rewrite, forget, stall: remote.stall };
+  const appendUnfetched = (...events: object[]) => remote.append(...events);
+  return { state, lines, append, appendUnfetched, rewrite, forget, stall: remote.stall };
 }
 
 let grantsMade = 0;
@@ -609,6 +611,13 @@ export function blockAppends(pr: Checkout) {
 }
 
 export const inRepoMode = (home: string, mode: Mode) => appendLocal(home, modeGrant(mode, { repo: "example/product" }, "conductor"));
+
+export function gapCard(home: string, kind: string, reason?: string, number = 42, repository = "example/product") {
+  const ref = { repository, pr: number };
+  const path = join(prDirectory(home, ref), "gaps", `${kind}.json`);
+  const gap = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Gap : undefined;
+  return gap && (reason === undefined || gap.reason === reason) ? gapQuestion(ref, kind, gap) : `Accept the ${kind} gap? ${repository}#${number}${reason === undefined ? "" : `: ${reason}`}`;
+}
 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 

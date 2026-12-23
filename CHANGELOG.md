@@ -6,6 +6,26 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A gap acceptance covers the gap record the user saw
+
+- The plain gap card now names its gap record: "Accept the <kind>
+  (<record>) gap? <owner/repo#n>: <reason>". The user's or an agent's
+  acceptance counts only for each record its question names.
+- A gap recorded again, with another reason or the same one, a judge gap
+  too, is a new record and needs a new answer. Before, it kept the old
+  acceptance. Recording any gap, the first of its kind included, voids
+  each gate pass of the PR. A keep-owed answer still holds for a new
+  record until the user accepts that record.
+  `hedge decision record` refuses an answer whose card does not name the
+  current record, and prints the card to ask.
+- The record match ignores case, spacing and markup, as the other cards do.
+- Gate passes now carry `gate-v2`, so a pass an older engine saved stops
+  authorizing a merge. Run `hedge proof gate` again on each open PR after
+  the update.
+- An acceptance recorded before this change names no record, including one
+  stored in the gap file by older engines, so the gate asks again for each
+  recorded gap it covered.
+
 ### Codex can hear audio with GPT-6.3 Astra
 
 - The hub now pins CLIProxyAPI 8.1.24. The older 8.1.11 removed `audio` from
