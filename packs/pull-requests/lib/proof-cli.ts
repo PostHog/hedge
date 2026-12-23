@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { askGap, gapCardRef, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireRoundChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, saveProof, startReview, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type GapProof, type ProofSummary } from "./proof.ts";
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -14,7 +14,7 @@ import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, verifyRow, type Family, type Usage } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
 import { requireMutationSweep } from "./proof-mutation-sweep.ts";
-import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, testsLens, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
+import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
 import { displayLine, recordCaption, recordLines } from "./proof-display.ts";
 import { prodShapeResult, receiptClose, receiptOpen } from "./proof-receipt.ts";
@@ -26,12 +26,15 @@ import { addedLines, isLockfile } from "./pr-size.ts";
 import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, verifyPrompt, type SubmittedFix, type VerifyInput } from "./proof-verify.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
-import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
+import { gitCommitReader, quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
+import { githubApi, githubGateIO, mergeQuestionLines, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
+import { ghThrough } from "./gh.ts";
+import { closingFindings } from "./pr-threads.ts";
+import { checkClosingFix, closingReviewers, needsFiles } from "./closing-review.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, antiOverengineeringLens, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelPrompt, levelQuestion, levelValue, effectiveLevel, rebloatWarning, splitHintLines, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
@@ -65,25 +68,34 @@ const overrideHelp = `The PR's review level, which hedge proof level prints, set
 high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, clean reads included, in every phase and every mode,
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
 repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
-that resolved a conflict count for nothing. Reads that a Hedge engine without the cap left on a PR count for nothing:
-the PR's first read under the cap frees them once, and every read after it counts. No agent read runs past the cap. At the cap, revert the unread production
-commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
-holds the merge.
+that resolved a conflict count for nothing. That merge gets its free read once a read, or the gate's carry of one, covers
+every PR commit below it, such as after exact reverts. When unread commits below it end that carry, the refusal names
+where it stops.
+Reads that a Hedge engine without the cap left on a PR count for nothing: the PR's first read under the cap frees them
+once, and every read after it counts. At the cap, first check whether the closing read applies. Otherwise revert unread
+production commits and list eligible non-blocking majors under "## Known issues". An open blocker holds the merge.
 Before the last read under the cap, hedge fetches the base and refuses the read while the base has commits since the PR's
 merge base that change files the PR changes, so that a merge of the base happens while a read is left to cover it. Merge
 the base into the PR first, or pass --allow-base-drift to spend the read without the merge.
-Mode full alone gets one closing read past the cap: a final read that hedge runs, never review-start or a panel, when the
-latest read of the PR found a blocker, answers every blocker fixed or rejected, and fixes at least one. Run it on the
-unpushed fix commit, then push the reviewed commit. It counts, and a dropped closing read, or one under another spelling
-of the repository, spends it too; one that gave no answer runs again on the same commit. Past it, hedge prints how to end
-the PR without the user: close it with a follow-up issue that reopens it.
-Only the user's --override runs a read past the cap, or a later round with --scope full: in mode supervised, when hedge
+Auto and Full share one closing read per PR, including existing PRs. Answer each blocker from the last read with
+hedge proof respond (fixed or rejected, at least one fixed). After a clean read, an unresolved review bot finding
+on that exact GitHub head can also qualify. Commit the fix and regression test locally. Before pushing, run
+hedge proof review --scope final --base <last-reviewed-sha>. Both independent reviewers must verify the blocker,
+test and entire patch. Only Hedge captures the verdicts. A dropped read or another repository spelling still
+spends the attempt. Retry a missing answer only on the same commit with the original evidence. A malformed
+approval or a HOLD spends the attempt, whatever its reason says. Only the first reviewer's structured CORRECTABLE
+decision, which Hedge records as it votes, allows one correction. Commit it on top of the rejected patch in the
+same mode. Rerun the same command with the original base. Both reviewers must verify the full patch against the
+original evidence and the objection. Any other verdict on the correction ends the read.
+A new thread still needs its own answer at the gate. If a blocker remains,
+Auto holds the PR and reports it. Full closes it and files a follow-up to reopen it.
+Only the user's --override runs another ordinary read past the cap, or a later round with --scope full: in mode supervised, when hedge
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
 user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise
-start the question with "Run one more review round? <owner/repo>#<n>:" using plain owner/repo#n (not a Markdown link),
-with the same two options. Only their choice of "Run one more round" there counts, quoted with the date they gave it
-(quote the full label when it ends with " (Recommended)"), for example
+start the question with "Run one more review round? <owner/repo>#<n>:", with the PR as owner/repo#n, a Markdown link or
+its URL, and the same two options. Only their choice of "Run one more round" there counts, quoted with the date they
+gave it (quote the full label when it ends with " (Recommended)"), for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
@@ -111,7 +123,7 @@ Never close and recreate a PR or split a small fix into a stack to reset a spent
 const earlierHelp = `Every full read by one reviewer gets the earlier findings with their answers, each named
 <round>.<n>, such as final-2.1, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
 rejected or known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and
-the read can count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity.
+the read can count as clean. A tagged TESTS item needs an answer only in round 1. A repeat of a fixed finding keeps its severity.
 Each finding and answer is cut at 2,000 characters. When any of them carries a secret, the read gets none of them.`;
 
 const subcommands: Record<string, Subcommand> = {
@@ -303,8 +315,9 @@ runs again with the lenses it started with when you pass no --lens.
 row when verifying submitted fixes if the table has one matching the cross-family rule, else the review
 row for a PR that Claude wrote, and the review-codex row for a PR that Codex wrote when the table has one, else the
 review row. On the both plan that reviewer is the family that did not write the PR; on a single plan it is a fresh
-session of that provider. A Claude reviewer gets only the Read, Grep, and Glob tools. A Codex reviewer runs without the
-Codex sandbox, which cannot start where Linux refuses user namespaces, and its prompt tells it to work read-only. hedge builds the prompt of a full read from the diff, the PR title and description, and the coding
+session of that provider. A Claude reviewer gets only the Read, Grep, and Glob tools. A closing read keeps Codex
+read-only and supplies both sides of the patch. Larger patches need a working sandbox. Other Codex reviews run without
+the Codex sandbox, which cannot start where Linux refuses user namespaces. Their prompts require read-only work. hedge builds the prompt of a full read from the diff, the PR title and description, and the coding
 standards in ~/.agents/guides/coding-standards.md, and saves the reviewer's answer as the findings. hedge checks each
 finding's anchor against the diff and prints the result after the findings; it keeps it apart, in anchors.md. Answer them with hedge proof respond. Scope and --base work as for
 review-start. When the reviewer gives no answer, the round stays reserved and the next hedge proof review on the same
@@ -329,10 +342,11 @@ A new --scope fixes or --scope final read ignores --lens and --knowledge and ver
 --override with --lens requests another panel on that delta. Retrying a reserved panel keeps its lenses.
 A qa-swarm panel runs one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
 of the Hedge engine, filled by hedge, and the lens's hunting grounds from the file of the same name. A lens runs on the
-family of its lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
+family of its lane: the fresh-eyes lane and any :same lens use a fresh-eyes row of the author's family when the model
+table has one, else the author's reviewer row; the others run on the reviewer above. A Security lane lens runs on the
 security row of the model table, at its effort, whoever wrote the PR; HEDGE_PROOF_SECURITY_MODEL replaces its model,
 and without either it runs on the reviewer above. :same or :other picks the family, and moves a Security lane lens
-to that family's reviewer.
+off the security row to that family's lane.
 --knowledge adds the repo's review material for a lens, and gives the text of a Team perspective that hedge does
 not list. hedge starts the lenses in the background and returns at once; at most pull-requests.panelSlots reviewers
 run at once on this machine, and the rest wait. Each raw answer is kept in lenses/<name>.md. A lens that ends without
@@ -378,8 +392,8 @@ ${earlierHelp}`,
 the PR body: high when the grade is high or the Tier is critical, low when the grade is low or none and the Tier is
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
-full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
-ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
+full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised only the user
+changes the derived level: ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
 of their answer with --message, and --thread when they answered in another thread. Use owner/repo#n in plain text or as
 the label of its GitHub link. For names with two or more underscores, put the label in backticks. You can also ask "What review level should <owner/repo>#<n> get?". The level applies
 to the whole PR. To show the head, end the question with "get for the whole PR (current head <full SHA>)?".
@@ -516,12 +530,15 @@ the line "No load-bearing decisions." where the body renders as GitHub Markdown,
 a review bot's thread on the PR is unresolved with no reply or 👍 of yours after its last comment,
 the commit is not the PR's head on GitHub, its checks are red,
 or the judge failed or was unavailable, or the decision ledger may not have taken its pass; 3 means only unaccepted gaps remain; 75 means only CI that is still running
-holds the gate. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
+holds the gate. In mode supervised, when only the user's gaps hold it, lines before the verdict show each gap with its reason,
+"merge question with the gaps (thread <id>): Merge <PR> at <head>? It accepts the <kind> (<record>) gap." and how to record it. Show
+the reasons in your message and copy the record IDs into the card. "Merge" accepts only the listed records at that head
+and is the merge word for it. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
 on any other exit it names the check that held the gate, also when the gate itself fails with an error. On a pass, the line before the verdict, or after a ledger
 line, starts "merge card:": the merge-risk grade and door, "Review level <level> · reads <n> · <m> min" with the reads
 reserved and the minutes since the PR opened, each gap with who accepted it and why, after "held:" each 🤖 decision as the merge-gate hook names it (in the gate's line only), each item under Known issues, and the minutes from opened to
 ready and from ready to now; --json carries it as mergeCard. When the merge needs the user's word, the next line,
-"merge question (thread <id>): ...", is the exact question the merge-card hook takes for its card: for a gap an agent accepted,
+"merge question (thread <id>): ...", is a question the merge-card hook takes for its card: for a gap an agent accepted,
 in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
 after it. A thread granted mode full itself gets none. A lower layer of the stack that holds a gap gets a line before it, and
 a question longer than T3 keeps gets a line that says why it waits; once this thread answered "Merge" on the top card, only
@@ -657,13 +674,15 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) }, gate.judged, gate.pull);
+      const open = gate.code === 0 || landed ? undefined : await cardGaps(head, gate.summary, context);
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate), ...open ? { gapCard: open.map(({ ref }) => ref) } : {} }, gate.judged, gate.pull);
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but its pass is not shared (${sharing.error}), and the merge gate counts only shared passes`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
+      const withGaps = !open || sharing?.failed || flags.has("--json") ? [] : await mergeQuestion(head, gate, sharing, context, open);
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
-      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], gate.verdict]) print(line);
+      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], ...withGaps, gate.verdict]) print(line);
       return gate.code;
     },
   },
@@ -725,7 +744,7 @@ printed. --reviewer names the model that wrote them; the gate prints it. The fin
 "No findings." when the reviewer found none. A panel round of hedge proof review --lens takes no findings here: Hedge
 saves them once every lens is done. When the round's decision is not recorded yet, review-finish records it first and
 needs the decision ledger; a round whose decision is recorded finishes without it.`,
-    examples: ["hedge proof review-finish --round 1 --reviewer gpt-6.2-sol findings.md", "hedge proof review-finish --round final-1 --reviewer claude-opus-5-5 findings.md"],
+    examples: ["hedge proof review-finish --round 1 --reviewer gpt-6.2-sol findings.md", "hedge proof review-finish --round final-1 --reviewer claude-opus-5-6 findings.md"],
     options: ["--round", "--findings", "--reviewer"],
     run: async ({ options, files }, identity, context) => {
       const findings = options.has("--findings") ? [options.get("--findings")!, ...files] : files;
@@ -800,10 +819,34 @@ function historyOf(records: Awaited<ReturnType<typeof reviewRecords>>) {
   return secret ? `[left out: an earlier finding or answer carries a ${secret}]` : history;
 }
 
+async function reviewerFailure(directory: string, answer: { cause: string; model: string }, label: string, print: CommandContext["print"]) {
+  const unsaved = await recordFailure(directory, answer.cause).then(() => "", (error: Error) => ` hedge could not save this cause: ${error.message}`);
+  if (isQuotaExhausted(answer.cause)) {
+    print(`The reviewer ${answer.model} stopped: ${answer.cause}. ${label} stays reserved; run hedge proof review again once the quota is back.${unsaved}`);
+    return quotaExitCode;
+  }
+  throw new Error(`The reviewer ${answer.model} gave no findings (${answer.cause}). ${label} stays reserved; run hedge proof review again to retry it.${unsaved}`);
+}
+
 async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: Family, context: CommandContext) {
   const { print, home, cwd, env, run } = context;
   const limit = numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
   const from = reserved.from!;
+  const reservation = await requireReservation(reserved.directory);
+  if (reservation.closing === true && !reservation.council) {
+    const failure = "This older closing read is spent and has no independent verdicts. Hold the unverified fix.";
+    await writeJson(join(reserved.directory, "round.json"), { ...reservation, unreadable: true, lastFailure: failure });
+    await storeCapturedFindings(reserved.directory, head, roundId(reserved.id), failure, "No verdict");
+    throw new Error(failure);
+  }
+  if (reservation.council) {
+    const { diff, files } = reviewRange(run, from, head.commit, from);
+    const changes = gitCommitReader(run, () => baseRefs(head, run)).changes(from, head.commit);
+    if (!changes) throw new Error("Cannot check the changed test files. Retry the closing read on this commit.");
+    const failure = await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, changes, reviewRules: reviewRules(files, baseTip(head, run), run), mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
+    if (failure) return reviewerFailure(reserved.directory, failure, "The closing read on this commit", print);
+    return printSavedReview(reserved, context);
+  }
   const { files, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
   const records = await reviewRecords(home, head);
@@ -814,14 +857,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   await writeFile(diffFile, diff, { mode: 0o600 });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
-  if (!answer.ok) {
-    const unsaved = await recordFailure(reserved.directory, answer.cause).then(() => "", (error: Error) => ` hedge could not save this cause: ${error.message}`);
-    if (isQuotaExhausted(answer.cause)) {
-      print(`The reviewer ${answer.model} stopped: ${answer.cause}. ${label} stays reserved; run hedge proof review again once the quota is back.${unsaved}`);
-      return quotaExitCode;
-    }
-    throw new Error(`The reviewer ${answer.model} gave no findings (${answer.cause}). ${label} stays reserved; run hedge proof review again to retry it.${unsaved}`);
-  }
+  if (!answer.ok) return reviewerFailure(reserved.directory, answer, label, print);
   if (fixes) return saveVerifyRead(reserved, head, { ...answer, label }, fixes, diff, print);
   const anchors = anchorCheck(answer.text, diff, records);
   await storeCapturedFindings(reserved.directory, head, roundId(reserved.id), answer.text, answer.model, answer.usage);
@@ -880,7 +916,15 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const checkCouncil = async (evidence: string) => {
+    closingReviewers(await authorOf(context.home, head), context.env);
+    if (!from) throw new Error("A closing read needs a reviewed base commit.");
+    const { diff } = reviewRange(context.run, from, head.commit, from);
+    if (needsFiles(diff, evidence) && context.run(["codex", "sandbox", "--", "true"]).code !== 0) {
+      throw new Error("The closing patch needs file access but the Codex sandbox cannot start. Reduce the patch or use a supported host. No attempt was reserved.");
+    }
+  };
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, checkCouncil, external: (base) => closingFindings(head, base, ghThrough(context.run)), limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
@@ -990,9 +1034,11 @@ async function unrecordedRound(options: Map<string, string>, head: ProofIdentity
 }
 
 function requireSameRequest({ reservation, directory }: { reservation: Reservation; directory: string }, options: Map<string, string>, run: Run) {
-  if (!reservation.decision || reservation.recorded) return;
+  if (!reservation.closing && (!reservation.decision || reservation.recorded)) return;
   const reserved = reservedOptions(reservation);
-  if (reserved !== requestedOptions(options, reservation, run)) throw new Error(`Review round ${basename(directory)} at this HEAD is reserved with ${reserved}, and its decision is not recorded yet. Run its command again with ${reserved} to record it, or remove ${directory} to drop it`);
+  if (reserved === requestedOptions(options, reservation, run)) return;
+  if (reservation.closing) throw new Error(`Retry the closing read with ${reserved} on the same commit.`);
+  throw new Error(`Review round ${basename(directory)} at this HEAD is reserved with ${reserved}, and its decision is not recorded yet. Run its command again with ${reserved} to record it, or remove ${directory} to drop it`);
 }
 
 const reservedOptions = ({ scope, base, phase }: Reservation & { phase?: string }) =>
@@ -1231,8 +1277,7 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
     lenses: lenses.map((lens) => ({ name: lens.name, title: lens.title, ...castOf(lens, env) })),
     changedFiles, from, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory],
   };
-  const tests = testsLens(lenses);
-  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(lens, input, tests)])) };
+  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(lens, input)])) };
 }
 
 async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext) {
@@ -1317,7 +1362,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const words = options.get("--override");
   if (words === undefined) return { mode };
   await mode();
-  const decision = await hearUser({ class: "review", prs: [head], mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, `${roundQuestion} ${head.repository}#${head.pr}:`, [runOption, stopOption], "Stop the review loop") }, context, ledgerOf(context));
+  const decision = await hearUser({ class: "review", prs: [head], mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireRoundChoice(heard, head) }, context, ledgerOf(context));
   return { mode, decision };
 }
 
@@ -1462,7 +1507,7 @@ async function untilCiFinishes(head: ProofIdentity, context: CommandContext, min
   return { ranOut: true };
 }
 
-type Shared = { line: string; failed: boolean; error?: string; event?: LedgerEvent };
+type Shared = { line?: string; failed: boolean; error?: string; event?: LedgerEvent };
 
 const ranOnEnd = async ({ modes }: CommandContext, repository: string): Promise<{ onEnd?: true }> => (await modes(repository)).mode !== "supervised" ? { onEnd: true } : {};
 
@@ -1490,7 +1535,18 @@ function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEv
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
 
-async function mergeQuestion(head: ProofIdentity, { pull, events }: FinalGate, sharing: Shared | undefined, context: CommandContext): Promise<string[]> {
+async function cardGaps(head: ProofIdentity, summary: ProofSummary, context: CommandContext): Promise<OpenGap[] | undefined> {
+  const open = summary.kinds.flatMap((kind) => kind.state === "gap" && !kind.accepted && kind.gap.reason && kind.gap[gapCardRef] ? [{ kind: kind.kind as string, ref: kind.gap[gapCardRef], reason: kind.gap.reason }] : []);
+  const settled = (gap: GapProof | undefined) => !gap || gap.accepted !== undefined;
+  const onlyGaps = open.length > 0 && summary.code === 3 && summary.owed.state === "owed"
+    && summary.kinds.every((kind) => kind.state !== "missing" && (kind.state !== "gap" || kind.accepted || open.some((gap) => gap.kind === kind.kind)))
+    && summary.review.state === "covered" && !summary.review.unanswered.length && settled(summary.review.panelGap)
+    && summary.head.state === "pushed" && (summary.ci.state === "green" || summary.ci.gap?.accepted !== undefined)
+    && !summary.lapsed.length && !summary.held && !summary.decisions && !summary.botFindings;
+  return onlyGaps && (await context.modes(head.repository).catch(() => undefined))?.mode === "supervised" ? open : undefined;
+}
+
+async function mergeQuestion(head: ProofIdentity, { pull, events }: FinalGate, sharing: Shared | undefined, context: CommandContext, open?: OpenGap[]): Promise<string[]> {
   if (!pull) return [];
   if (!events || !sharing?.event) return ["merge question: unavailable (the gate kept no ledger read with its pass)"];
   const done = new AbortController();
@@ -1498,7 +1554,7 @@ async function mergeQuestion(head: ProofIdentity, { pull, events }: FinalGate, s
     done.abort();
     throw new Error(`no answer within ${mergeQuestionMs / 1000} seconds`);
   });
-  try { return await Promise.race([mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal, [...events, sharing.event])), late]); }
+  try { return await Promise.race([mergeQuestionLines(head, seedOf(pull), gateIOOf(context, done.signal, [...events, sharing.event]), open), late]); }
   catch (error) { return [`merge question: unavailable (${String((error as Error)?.message ?? error).split(/[\r\n]/)[0]})`]; }
   finally { done.abort(); }
 }
@@ -1507,9 +1563,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the fetch of the profile repo, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; gapCard?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
   try {
-    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : {} };
+    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : held.gapCard ? { gapCard: held.gapCard } : {} };
     const ledger = ledgerOf(context);
     if (passed && ledger.publish) {
       const published = await ledger.publish(event, judged ?? []);
@@ -1518,7 +1574,7 @@ async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: 
       const appended = await ledger.append(event);
       if (appended && !appended.shared) throw new Error(appended.why);
     }
-    return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false, event } : undefined;
+    return { failed: false, event, ...passed ? { line: "merge gate: pass recorded in the decision ledger" } : {} };
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;
     const line = passed ? `merge gate: the decision ledger may not have taken the pass (${error}); no merge counts this pass unless the ledger kept it` : `merge gate: the decision ledger may not have taken the failure (${error}); a merge may still count an earlier pass at this head`;

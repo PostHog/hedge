@@ -1079,11 +1079,10 @@ folder, `/learn-hedge`, and the three video lessons. After it, give these lines:
 Give **Side fix** only with the Orchestration pack, and **Build** only when
 the first prompt that setup printed starts with `/build`.
 
-End with a short **TL;DR** of what setup did, then the next-action line
-that Base `AGENTS.md` picks. When `hedge doctor` names nothing to fix and
-nothing is left for the person, that is `➡️ You can **settle** this
-thread`. Otherwise, list what is left and end with
-`❓ **Read the above** and reply`. Before it, check that no background task
+End with what setup did in a sentence or two, then one line that names the
+person's next action. When `hedge doctor` names nothing to fix and nothing
+is left for them, that is `➡️ You can **settle** this thread`. Otherwise,
+list what is left. Before it, check that no background task
 of setup still runs on the thread, as item 3 of step 7 says.
 
 ## Hedge on this Mac

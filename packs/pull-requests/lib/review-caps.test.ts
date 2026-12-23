@@ -359,8 +359,10 @@ test("the help of review and review-start names the cap of each level and no age
   for (const command of ["review", "review-start"]) {
     const help = (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
     expect(help).toContain("sets its review cap: 2 reads at low, 3 at medium and 4 at high, round 1 included");
-    expect(help).toContain("No agent read runs past the cap.");
-    expect(help).toContain("Only the user's --override runs a read past the cap");
+    expect(help).toContain("At the cap, first check whether the closing read applies.");
+    expect(help).toContain("Auto and Full share one closing read per PR");
+    if (command === "review") expect(help).toContain("A closing read keeps Codex read-only");
+    expect(help).toContain("Only the user's --override runs another ordinary read past the cap");
     expect(help).not.toContain("--agent");
     expect(help).not.toContain("confirmation read");
     expect(help).toContain("The round keeps the decision. List decisions with hedge decision list.");

@@ -7,7 +7,7 @@ import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting,
 import { asDevbox, besideTheHub, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { anchoredProfileSource } from "../profile/profile-source.ts";
 import { heldNeeds, resolve } from "../reconciler/resolve.ts";
-import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
+import { defaultEngine, defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, teamPicks, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
@@ -430,7 +430,7 @@ export function draftProfile(draft: Draft, plan: AiPlan): Profile {
   return {
     schema: 1,
     dir: "",
-    engine: { repo: engineRepo, ref: "main", channel: "release" },
+    engine: defaultEngine,
     sources: draft.sources ?? defaultSources,
     packs: draft.packs ?? [],
     plan: draft.plan ?? plan,

@@ -1,3 +1,3 @@
 # Memory
 
-Read `~/.agents/guides/memory.md` at task start, before researching me, my machines or a repository, and when learning something worth keeping. Shared notes live in `~/.agents/memory`.
+- Open a listed memory when its line matters to the task. `memory.md`: before you research me, my machines or a repository, and before you save something worth keeping.
