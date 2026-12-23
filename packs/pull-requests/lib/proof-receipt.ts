@@ -108,7 +108,7 @@ export const prodShapeResult = "measured on production; details in the receipt";
 
 export type ReceiptReview = ReviewDisplay & { lenses?: Plan["lenses"] };
 export type ReceiptInput = {
-  summary: ProofSummary; gated: boolean; landed: boolean; display: Display; notChecked: string[]; reviews: Pick<ReceiptReview, "commit">[];
+  summary: ProofSummary; gated: boolean; display: Display; notChecked: string[]; reviews: Pick<ReceiptReview, "commit">[];
   screenshots: { commit: string; names: string[] }[]; card?: string;
 };
 
@@ -176,7 +176,7 @@ export function renderSection(input: ReceiptInput) {
     "| Proof | What ran | Result | Commit |", "| --- | --- | --- | --- |", ...rows, reviewRow(input), judgeRow(input.summary), "",
     ...input.gated
       ? gateTable(input.summary)
-      : [`**End table:** no gate at HEAD yet. Run hedge proof gate${input.landed ? " --landed" : ""}, then hedge proof receipt.`],
+      : ["**End table:** no gate at HEAD yet. Run hedge proof gate, then hedge proof receipt."],
     "",
     `**Not checked:** ${notChecked.join("; ") || "none recorded"}`,
   ].join("\n");

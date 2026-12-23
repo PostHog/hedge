@@ -124,7 +124,7 @@ test("an accepted judge gap does not pass a gate whose held judge could not chec
 
   const display = { lines: {}, screenshots: [] };
   const { section } = renderSection({
-    summary, gated: true, landed: false, display, notChecked: [], reviews: [], screenshots: [],
+    summary, gated: true, display, notChecked: [], reviews: [], screenshots: [],
   });
   expect(section).toContain("judge: The judge prompt quotes a test token (not accepted)");
 

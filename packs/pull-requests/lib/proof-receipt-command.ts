@@ -60,12 +60,17 @@ export async function runReceipt(head: ProofIdentity, items: string[] | undefine
   const heading = stringSetting("pull-requests.receiptHeading", env);
   checkPlacement(first.body, heading);
   const { summary, gated } = await receiptSummary(head, first, ledger, context);
+  const passed = gated && summary.code === 0;
+  if (first.state === "merged" && !passed) {
+    const at = `--repo ${head.repository} --pr ${head.pr} --commit ${head.commit}`;
+    print(`receipt: ${head.repository}#${head.pr} is merged and no landed gate passed at ${short(head.commit)} in this machine's proof store, so hedge wrote nothing and the PR body keeps the receipt it has. To read the proof, run hedge proof path ${at}: it only prints the directory of the evidence. To refresh the receipt, run hedge proof gate --landed ${at} on the machine that holds the proof until it passes, then the receipt again`);
+    return 2;
+  }
   const display = await readDisplay(home, head);
   const notChecked = items ?? await readNotChecked(home, head);
   const covered = decisions.filter((decision) => covers(decision, head));
   const reviews = await receiptReviews(head, home);
   const timeline = readTimeline(head, first, context.run);
-  const passed = gated && summary.code === 0;
   const card = passed ? mergeCardBlock({ summary, body: first.body }) : undefined;
   const done = (line: string) => {
     if (passed) print(mergeCardLine({ ref: head, summary, body: first.body, timeline }, context.now?.() ?? new Date()));
@@ -74,7 +79,7 @@ export async function runReceipt(head: ProofIdentity, items: string[] | undefine
   };
   let rendered: ReturnType<typeof renderSection>;
   try {
-    rendered = renderSection({ summary, gated, landed: first.state === "merged", display, notChecked, reviews, screenshots: await screenshotFiles(summary), ...card ? { card } : {} });
+    rendered = renderSection({ summary, gated, display, notChecked, reviews, screenshots: await screenshotFiles(summary), ...card ? { card } : {} });
   } catch (error) { if (error instanceof GuardRefusal) { print(error.message); return 2; } throw error; }
   for (const warning of rendered.warnings) print(warning);
   const check = (body: string) => {

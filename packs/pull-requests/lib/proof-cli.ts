@@ -229,9 +229,10 @@ the PR or its repository. --recheck asks GitHub again after you change the repos
     summary: `Write the PR's public-safe proof receipt into its body. --github also publishes a Markdown Proof ledger
 in the PR's Artifacts tab. --walkthrough includes the ledger and adds an interactive HTML Walkthrough. Both use
 the tested commit and skip the pack publisher. The choice stays with this PR in this proof store. After merge,
-run gate --landed and receipt again on the same head to compare review with deployment evidence. Without a
-GitHub selection, a pack can publish the full receipt. --body-only updates the guarded PR body without uploading
-to any publisher. It stays in effect for this PR in this store until --github or --walkthrough is selected.
+run gate --landed and receipt again on the same head to compare review with deployment evidence. Until that gate
+passes, the receipt of a merged PR refuses with exit 2 and leaves the body as it is. Without a
+GitHub selection, a pack can publish the full receipt. --body-only writes the receipt into the PR body too; it only
+skips the upload to any publisher. It stays in effect for this PR in this store until --github or --walkthrough is selected.
 Upgrade all receipt writers first. Older clients ignore this choice and may still publish the full receipt.
 Run one writer at a time. A format change cannot cancel a publication already in progress.
 The block sits at the end of the section under the heading the setting pull-requests.receiptHeading names,
