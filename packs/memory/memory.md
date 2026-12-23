@@ -27,7 +27,7 @@ Save what recurs and a future agent could not find by looking: a correction or a
 
   The types: `user` is a fact about me; `feedback` is a correction or preference from me, with its reason; `project` is a fact about ongoing work that the code does not show; `reference` is where outside information lives. Any type can live in any folder.
 
-- Add one line, `- [Title](path) — hook`, to the index of its folder. A repo memory goes in `projects/<repo>/INDEX.md`, with a path relative to that folder. Any other memory goes in `MEMORY.md` under `## General` or `## tech/<technology>`. A new repo index gets its own line in `MEMORY.md` under `## Repositories`.
+- Add one line, `- [Title](path) — hook`, to the index of its folder. A repo memory goes in `projects/<repo>/INDEX.md`, with a path relative to that folder. Any other memory goes in `MEMORY.md` under `## General` or `## tech/<technology>`. Each repo index has its own line in `MEMORY.md` under `## Repositories`; add it when it is missing.
 - After you edit memory, run `hedge dream budget ~/.agents/memory` and fix what it says about your files. An index that is too long can lose its last lines at startup, and a `MEMORY.md` that grows past 180 lines stops the sync.
 - Name where a secret lives, never its value. A secret in a memory stops the sync until you remove it.
 
