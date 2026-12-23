@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitEnv, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { spawnAsync } from "../src/testing/spawn.ts";
@@ -25,19 +24,13 @@ async function engine() {
   return { build, commit, dir, out, tagOnMain };
 }
 
-test.each([["stable", "v1.2.3"], ["nightly", "nightly-202612140600"]])("a %s release ships the selected commit and its SHA-256", async (channel, tag) => {
+test.each([["stable", "v1.2.3"], ["nightly", "nightly-202612140600"]])("a %s release prepares only the manifest for the selected commit", async (channel, tag) => {
   const { build, commit, dir, out, tagOnMain } = await engine();
   if (channel === "stable") await tagOnMain(tag);
   writeFileSync(join(dir, "hedge"), "uncommitted");
   expect(await build(channel, tag)).toMatchObject({ exitCode: 0 });
-  const bundle = join(out, "hedge.bundle");
-  const digest = createHash("sha256").update(readFileSync(bundle)).digest("hex");
-  expect(readFileSync(join(out, "manifest"), "utf8")).toBe([channel, tag, commit, digest].join(" ") + "\n");
-  const target = temp.make("install-");
-  await spawnGit(target, "init", "-q");
-  await spawnGit(target, "fetch", "-q", bundle, "HEAD");
-  expect(await spawnGit(target, "rev-parse", "FETCH_HEAD")).toBe(commit);
-  expect(await spawnGit(target, "show", "FETCH_HEAD:hedge")).toBe("released");
+  expect(readdirSync(out)).toEqual(["manifest"]);
+  expect(readFileSync(join(out, "manifest"), "utf8")).toBe([channel, tag, commit].join(" ") + "\n");
 });
 
 test("a release stops if the checked out commit differs from the approved commit", async () => {
@@ -58,7 +51,7 @@ test("stable and nightly tags belong to separate channels", async () => {
   }
 });
 
-test("a shallow checkout cannot publish a bundle that needs missing history", async () => {
+test("the publisher needs full history to check ancestry and tags", async () => {
   const { dir, out, build } = await engine();
   await spawnGit(dir, "commit", "--allow-empty", "-qm", "next");
   await spawnGit(dir, "fetch", "-q", "--depth=1", "file://" + dir, "HEAD");

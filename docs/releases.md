@@ -7,7 +7,11 @@ before pushing the first tag. A tag can update older machines immediately.
 
 1. Before every tag, repeat the [check for older installations](#turn-releases-on)
    in step 2. Stop if any machine could install the tag before approval.
-2. Tag a commit on `main` and push the tag. Only repository administrators can
+2. Check the exact commit on `main` that you intend to tag. Its privacy
+   check must have passed. Its signer pin must include the manifest-only
+   publisher described in [Turn releases on](#turn-releases-on). An older
+   commit runs its own workflow even after the pins on `main` change.
+3. Tag that commit and push the tag. Only repository administrators can
    create `v*` tags.
 
    ```sh
@@ -15,16 +19,15 @@ before pushing the first tag. A tag can update older machines immediately.
    git push origin v1.2.3
    ```
 
-3. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
+4. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
    says who can approve.
 
 The workflow refuses a commit outside the history of `main`. Machines on
 signed channels wait for publication. Never move or reuse a release tag.
 
-A release has three files:
+The publisher uploads two files.
 
-- `hedge.bundle`: the Git history of the released commit.
-- `manifest`: the channel, tag, commit and SHA-256 of the bundle.
+- `manifest`: the channel, tag and full commit ID.
 - `manifest.sigstore.json`: the GitHub attestation for the manifest.
 
 ## Try a release on one machine
@@ -33,8 +36,10 @@ A release has three files:
 updates stay on them and in the same major version. Run the same command to take
 a new major. `--channel nightly` follows nightlies.
 
-The updater checks the signing workflow and its commit, the tag, the released
-commit and the checksum before it moves the engine. It needs a GitHub CLI with
+The updater verifies the manifest against the pinned signing workflow, source
+ref and commit. It checks that the advertised tag points to the signed commit
+and fetches only that commit at depth one. Git stops history at that commit.
+The updater needs a GitHub CLI with
 `gh attestation verify --signer-digest`.
 
 Removing the local pin restores the profile's channel. Only do this to
@@ -46,8 +51,12 @@ default installation. Use the actual engine directory for a custom install.
 
 ## Turn releases on
 
-1. Merge the signer and [pin its commit](#change-the-signer). The previous
-   signer ignores tag pushes.
+1. Keep both release variables unset until the [signer pin change](#change-the-signer)
+   has merged. Pin both workflows and the updater to the merge commit that
+   introduced the manifest-only publisher or a later commit on `main`.
+   Check that the pinned publish action uploads only `manifest` and
+   `manifest.sigstore.json`. The previous signer accepts tag pushes and
+   schedules, publishes the full history and writes an incompatible manifest.
 2. Check every installation before pushing any `v*` tag. The old `release`
    channel installs tags before approval. For each such profile, set
    `engine.channel` to `track` and `engine.ref` to `main` in `hedge.json`.

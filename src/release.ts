@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +15,15 @@ const nightly = /^nightly-[0-9]{12}$/;
 const channelOf = (tag: string): ReleaseChannel => (nightly.test(tag) ? "nightly" : "stable");
 const major = (tag: string) => Number(stable.exec(tag)?.[1]);
 const compare = (a: string, b: string) => (nightly.test(a) ? a.localeCompare(b) : Bun.semver.order(a, b));
+
+export function releaseCommits(listed: string) {
+  const commits = new Map<string, string>();
+  for (const [commit, ref] of listed.split("\n").map((line) => line.split("\t"))) {
+    const name = ref?.replace(/^refs\/tags\//, "");
+    if (name && commit && (name.endsWith("^{}") || !commits.has(name))) commits.set(name.replace(/\^\{\}$/, ""), commit);
+  }
+  return commits;
+}
 
 export function releaseCandidates(tags: string[], current?: ReleasePin, asked?: ReleaseChannel): { candidates: string[]; newerMajors: string[] } {
   const channel = asked ?? (current ? channelOf(current.tag) : "stable");
@@ -53,9 +61,10 @@ async function install(dir: string, work: string, asked: ReleaseChannel | undefi
   const git = (...args: string[]) => run(dir, ["git", ...args]);
   if (await git("status", "--porcelain")) throw new Error("The engine has local changes.");
   const current = await releasePin(dir);
-  const listed = await git("ls-remote", "--refs", "--tags", `https://github.com/${engineRepo}.git`, "refs/tags/v*", "refs/tags/nightly-*");
-  const tags = listed.split("\n").flatMap((line) => /\trefs\/tags\/(.+)$/.exec(line)?.[1] ?? []);
-  const { candidates, newerMajors } = releaseCandidates(tags, current, asked);
+  const repo = `https://github.com/${engineRepo}.git`;
+  const listed = await git("ls-remote", "--tags", repo, "refs/tags/v*", "refs/tags/nightly-*");
+  const commits = releaseCommits(listed);
+  const { candidates, newerMajors } = releaseCandidates([...commits.keys()], current, asked);
   const before = (await git("rev-parse", "--verify", "HEAD")).trim();
   const packages = () => run(dir, [process.execPath, "install", "--frozen-lockfile", "--production"]);
   const notice = await firstPublished(newerMajors, work, run).then(
@@ -73,14 +82,11 @@ async function install(dir: string, work: string, asked: ReleaseChannel | undefi
   if (current && found.tag === current.tag && before === current.commit) return finish(current);
 
   const { tag } = found;
-  const { commit, digest } = readManifest(found.manifest ?? (await download(tag, "manifest", work, run)), tag);
+  const commit = readManifest(found.manifest ?? (await download(tag, "manifest", work, run)), tag);
   if (current?.tag === tag && current.commit !== commit) throw new Error(`Refusing ${tag}, because its commit changed.`);
   await verifyManifest(tag, commit, work, run);
-  if (!(await download(tag, "hedge.bundle", work, run))) throw new Error(`Hedge ${tag} has no bundle.`);
-  const bundle = join(work, "hedge.bundle");
-  if (createHash("sha256").update(readFileSync(bundle)).digest("hex") !== digest) throw new Error("Hedge release checksum mismatch.");
-  if ((await git("bundle", "list-heads", bundle)) !== `${commit} HEAD\n`) throw new Error("Unexpected Hedge bundle commit.");
-  await git("fetch", "-q", "--no-tags", bundle, "HEAD");
+  if (commits.get(tag) !== commit) throw new Error("Unexpected Hedge release commit.");
+  await git("fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", repo, commit);
   if (!/^100(?:755|644) blob /.test(await git("ls-tree", commit, "--", "hedge"))) throw new Error("The release has no hedge launcher.");
   await git("config", "--local", "hedge.release", `${tag} ${commit}`);
   try {
@@ -118,10 +124,10 @@ async function download(tag: string, name: string, work: string, run: Run): Prom
   return readFileSync(join(work, name), "latin1");
 }
 
-function readManifest(manifest: string | undefined, tag: string): { commit: string; digest: string } {
-  const [, channel, named, commit, digest] = /^(stable|nightly) (\S+) ([a-f0-9]{40}) ([a-f0-9]{64})\n$/.exec(manifest ?? "") ?? [];
-  if (channel !== channelOf(tag) || named !== tag || !commit || !digest) throw new Error("Invalid Hedge release manifest.");
-  return { commit, digest };
+function readManifest(manifest: string | undefined, tag: string): string {
+  const [, channel, named, commit] = /^(stable|nightly) (\S+) ([a-f0-9]{40})\n$/.exec(manifest ?? "") ?? [];
+  if (channel !== channelOf(tag) || named !== tag || !commit) throw new Error("Invalid Hedge release manifest.");
+  return commit;
 }
 
 async function verifyManifest(tag: string, commit: string, work: string, run: Run): Promise<void> {
