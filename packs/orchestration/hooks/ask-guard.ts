@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { matchThread, type ShellThread, t3CliRunner, withT3Session } from "../../base/lib/t3/index.ts";
 import { backgroundReason, unwaitedBackgroundTasks } from "../lib/background-stop.ts";
-import { awaitsChecks, claudeTaskRuns, isSnoozed, stopCheckDeadlineMs, waits, type ProcessTable, type StopHookEvent } from "../lib/thread-waits.ts";
+import { awaitsChecks, childNeedsUserAction, claudeTaskRuns, isSnoozed, needsUserAction, stopCheckDeadlineMs, waits, type ProcessTable, type StopHookEvent } from "../lib/thread-waits.ts";
 import { asksForDecision, asksInProse, personName, proseTitles } from "../lib/prose-question.ts";
 import { wakeStop } from "../lib/wake-stop.ts";
 
@@ -78,11 +78,13 @@ export function currentTurn(transcript: string): string[] {
 export const hiddenIn = (shell: ReadShell, now = Date.now): IsHidden => async (threadId, home, event) => {
   if (!threadId) return false;
   try {
-    const { threads } = await shell();
+    const { threads, provider } = await shell(threadId);
     const thread = matchThread(threads, threadId, (item) => item.id);
     if (!thread || thread.lineage?.parentThreadId || asksInProse(thread.title, proseTitles(home))) return false;
-    return isSnoozed(thread, now()) || claudeTaskRuns(event)
-      || waits(threads, thread) || (thread.pullRequests ?? []).some(awaitsChecks);
+    const snoozed = isSnoozed(thread, now());
+    const held = snoozed || claudeTaskRuns(event) || waits(threads, thread) || (thread.pullRequests ?? []).some(awaitsChecks);
+    return held && !needsUserAction(thread, snoozed ? thread.snoozedAt : null, provider?.pendingBackgroundTasks)
+      && !childNeedsUserAction(threads, thread);
   } catch {
     return false;
   }
@@ -104,7 +106,9 @@ export async function guardStop(event: StopEvent & StopHookEvent, home: string, 
 
 export type ToolEvent = { session_id?: string; agent_id?: string; tool_name?: string; tool_input?: Record<string, unknown> };
 export type CardDenial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
-export type ReadShell = () => Promise<{ threads: ShellThread[] }>;
+type Provider = Pick<ShellThread, "pendingBackgroundTasks"> & { id: string };
+type Snapshot = { threads: ShellThread[]; provider?: Provider };
+export type ReadShell = (threadId?: string) => Promise<Snapshot>;
 export type CardGuardOptions = { home: string; shell: ReadShell };
 
 export const killSwitch = ".config/hedge/ask-guard.off";
@@ -131,10 +135,19 @@ export async function guardCard(event: ToolEvent, options: CardGuardOptions, thr
 
 const t3CallMs = 3_000;
 
-async function readShell(home: string): Promise<{ threads: ShellThread[] }> {
-  let result: { threads: ShellThread[] } | undefined;
+async function readShell(home: string, threadId?: string): Promise<Snapshot> {
+  let result: Snapshot | undefined;
   try {
-    return await withT3Session(async (client) => (result = await client.getShell<{ threads: ShellThread[] }>()), { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
+    return await withT3Session(async (client) => {
+      result = await client.getShell<Snapshot>();
+      const thread = threadId && matchThread(result.threads, threadId, (item) => item.id);
+      if (thread && thread.activeRunId && !thread.lineage?.parentThreadId && !thread.pendingBackgroundTasks?.length) {
+        const path = `/api/orchestration/threads/${encodeURIComponent(thread.id)}/bounded?deferWork=1&deferTurns=1&pruneOffWindowMessages=1&compactTurnItems=1&dedupeBodies=1&compactItemBodies=1&historyGap=1`;
+        const { projection } = await client.get<{ projection: { thread: { activeProviderThreadId: string | null }; providerThreads: Provider[] } }>(path);
+        result.provider = projection.providerThreads.find((item) => item.id === projection.thread.activeProviderThreadId);
+      }
+      return result;
+    }, { home, ttl: "1m", timeoutMs: t3CallMs, runCli: t3CliRunner({ timeoutMs: t3CallMs }) });
   } catch (error) {
     if (result) return result;
     throw error;
@@ -142,8 +155,8 @@ async function readShell(home: string): Promise<{ threads: ShellThread[] }> {
 }
 
 const liveShell = (home: string): ReadShell => {
-  let snapshot: Promise<{ threads: ShellThread[] }> | undefined;
-  return () => (snapshot ??= readShell(home));
+  let snapshot: Promise<Snapshot> | undefined;
+  return (threadId) => (snapshot ??= readShell(home, threadId));
 };
 
 export type StopDeps = { threadId?: string; processes?: ProcessTable; deadline?: () => Promise<void>; hidden?: IsHidden; now?: () => number };
