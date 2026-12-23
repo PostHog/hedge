@@ -24,14 +24,23 @@ describe("the Orchestration pack", () => {
   test("adds its rules after the Pull requests pack", () => {
     const result = withPack();
     const agents = fileContent(result, ".agents/AGENTS.md");
-    expect(agents.indexOf("# Orchestration")).toBeGreaterThan(agents.indexOf("# Pull requests"));
-    expect(agents.slice(agents.indexOf("# Orchestration"))).toMatchSnapshot();
+    expect(agents.indexOf("# Threads")).toBeGreaterThan(agents.indexOf("# Pull requests"));
+    expect(agents.slice(agents.indexOf("# Threads"))).toMatchSnapshot();
   });
 
   test("directs the owning thread to the same handback procedure during a wait", () => {
     const guide = fileContent(withPack(), ".agents/guides/waits.md");
     expect(guide).toContain("## Owning thread");
     expect(guide).toContain("**Hand back to me** in `~/.agents/guides/t3.md`");
+  });
+
+  test("asks owners to match each blocked PR to a wake before waiting", () => {
+    const guide = fileContent(withPack(), ".agents/guides/waits.md");
+    expect(guide).toContain("every page of `list_thread_pull_requests`");
+    expect(guide).toContain("work you can now on each independent PR");
+    expect(guide).toContain("the event that lets you take that step");
+    expect(guide).toContain("a review request on the current head");
+    expect(guide).toContain("A refused card leaves no pending question");
   });
 
   test("needs the Pull requests pack", () => {

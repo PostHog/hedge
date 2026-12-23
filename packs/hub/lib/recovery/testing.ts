@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import type { Fetch } from "../../../mcp-gateway/lib/client.ts";
@@ -50,7 +50,32 @@ function bodyFor(code: number): string {
   return code === 200 ? "{}" : code === 429 ? '{"error":{"type":"rate_limit_error"}}' : "error";
 }
 
-type ThreadFields = Record<string, unknown>;
+export function fakeT3(dir: string) {
+  const bin = join(dir, "bin");
+  const starts = join(dir, "starts");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(starts, { recursive: true });
+  writeFileSync(join(bin, "t3"), `#!/bin/sh
+[ "$1 $2" = "project add" ] && exit 0
+[ "$1 $2" = "thread start" ] || exit 1
+[ -e "${dir}/down" ] && exit 1
+out="${starts}/$(date +%s%N)"
+printf '%s\\n' "$@" > "$out.args"
+cat > "$out.prompt"
+echo thread-alert
+`);
+  chmodSync(join(bin, "t3"), 0o755);
+  return {
+    path: `${bin}:${Bun.env.PATH}`,
+    down: (down: boolean) => (down ? writeFileSync(join(dir, "down"), "") : rmSync(join(dir, "down"), { force: true })),
+    started: () => readdirSync(starts).filter((name) => name.endsWith(".args")).sort().map((name) => ({
+      args: readFileSync(join(starts, name), "utf8").trim().split("\n"),
+      prompt: readFileSync(join(starts, name.replace(/args$/, "prompt")), "utf8"),
+    })),
+  };
+}
+
+export type ThreadFields = Record<string, unknown>;
 
 export type DeliveredMessage = { threadId: string; text: string; continuesRunId?: string };
 

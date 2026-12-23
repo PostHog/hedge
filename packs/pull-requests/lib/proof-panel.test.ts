@@ -1064,66 +1064,63 @@ test("a review at level low of Codex's PR casts its combined lens on the Codex r
   }
 });
 
-const testsBlock = "TESTS:\n- <test file>:<line> <how it breaks the outside-in rule> | rewrite|delete";
-
 const lensBrief = (pr: Checkout, round: string, name: string) => readFileSync(join(pr.pullRequest, "reviews", round, "lenses", `${name}.prompt.md`), "utf8");
 
 test.each([
-  ["medium", ["risk", "fresh-eyes"]],
-  ["high", ["fresh-eyes", "risk", "security"]],
-] as const)("at review level %s the Correctness lens alone writes the TESTS block, and every other lens leaves tests that break the outside-in rule to it", async (level, others) => {
+  ["low", ["combined"]],
+  ["medium", ["correctness", "fresh-eyes", "risk"]],
+  ["high", ["correctness", "fresh-eyes", "risk", "security"]],
+] as const)("at review level %s no lens is asked for a list of tests to rewrite, and each grades a test that proves nothing as a minor", async (level, names) => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", level) });
   await pr.commit("feature.txt", "greet the new member\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   fakeModel(pr, "REVIEWER", clean);
 
-  const started = await pr.hedge("review");
+  await pr.hedge("review");
 
-  expect(reviewJson(started.output).lenses.map(({ name }: { name: string }) => name).sort()).toEqual(["correctness", ...others].sort());
-  expect(lensBrief(pr, "1", "correctness")).toContain(testsBlock);
-  for (const other of others) {
-    expect(lensBrief(pr, "1", other)).not.toContain("TESTS:\n");
-    expect(lensBrief(pr, "1", other)).toContain("The Correctness lens alone reports a test that breaks the outside-in test rule, also where the coding standards below ask you for a `TESTS:` block: leave such a test out, and write no `TESTS:` block.");
+  for (const name of names) {
+    const brief = lensBrief(pr, "1", name);
+    expect(brief).not.toMatch(/^TESTS:/m);
+    expect(brief).toContain("Write no `TESTS:` block, also where the coding standards below ask for one.");
+    expect(brief).toContain("How a test is built is a preference, not a finding.");
   }
 });
 
-test("at review level low the one combined lens writes the TESTS block", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "low") });
-  await pr.commit("feature.txt", "greet the new member\n");
-  await pr.hedge("require", "--none", "--reason", "docs only");
-  fakeModel(pr, "REVIEWER", clean);
+test("a medium panel casts fresh-eyes on a matching fresh-eyes model row and keeps the other family on its review row", async () => {
+  const freshCodex = { role: "fresh-eyes", work: "Fresh eyes", provider: "codex", model: "fresh-codex-model", effort: "high" };
 
-  await pr.hedge("review");
-  const brief = lensBrief(pr, "1", "combined");
+  const gptPr = await checkout();
+  gptPr.pullRequestState({ body: `Greets new members.\n\n${graded("non-critical", "medium")}` });
+  await gptPr.commit("feature.txt", "greet\n");
+  gptPr.env.CLAUDE_CODE_SESSION_ID = undefined;
+  gptPr.env.CODEX_THREAD_ID = "codex-thread";
+  gptPr.env.HEDGE_MODELS = JSON.stringify([...models, freshCodex]);
+  await gptPr.hedge("require", "--none", "--reason", "docs only");
+  const gptCodex = recordingModel(gptPr, "codex", clean);
+  const gptClaude = recordingModel(gptPr, "claude", clean);
+  await gptPr.hedge("review");
+  expect(gptCodex.calls().map((call) => call.split(" -s ")[0])).toEqual([expect.stringMatching(/^exec --json -m fresh-codex-model /)]);
+  expect(gptClaude.calls()).toHaveLength(2);
 
-  expect(brief).toContain(testsBlock);
-  expect(brief).not.toContain("lens alone reports a test");
+  const claudePr = await checkout();
+  claudePr.pullRequestState({ body: `Greets new members.\n\n${graded("non-critical", "medium")}` });
+  await claudePr.commit("feature.txt", "greet\n");
+  claudePr.env.HEDGE_MODELS = JSON.stringify([...models, freshCodex]);
+  await claudePr.hedge("require", "--none", "--reason", "docs only");
+  const claudeCodex = recordingModel(claudePr, "codex", clean);
+  const claudeClaude = recordingModel(claudePr, "claude", clean);
+  await claudePr.hedge("review");
+  expect(claudeClaude.calls()).toHaveLength(1);
+  expect(claudeCodex.calls().map((call) => call.split(" -s ")[0])).toEqual([
+    expect.stringMatching(/^exec --json -m review-model /),
+    expect.stringMatching(/^exec --json -m review-model /),
+  ]);
 });
 
-test("a rerun of a failed lens keeps the TESTS block on the finished lens that had it, whatever order --lens names them in", async () => {
+test("hedge proof review --help documents the fresh-eyes model row for same-family lenses", async () => {
   const pr = await checkout();
-  await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
-  await pr.commit("feature.txt", "greet the member\n");
-  fakeModel(pr, "REVIEWER", clean);
-  const answering = pr.env.HEDGE_PROOF_REVIEWER!;
-  pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); if printf '%s\\n' "$prompt" | grep -qx 'Lens: Risk'; then echo 'Looks fine to me.'; else printf '%s\\n' "$prompt" | ${answering}; fi`;
-  const fixes = ["--scope", "fixes", "--base", reviewed, ...overrideRound(pr)];
-  await pr.hedge("review", "--lens", "design", "--lens", "risk", ...fixes);
-  const failed = await pr.hedge("review", "--wait");
-  expect(failed.output).toContain("design: done");
-  expect(failed.output).toContain("risk: failed");
-  const design = lensBrief(pr, "2", "design");
-
-  pr.env.HEDGE_PROOF_REVIEWER = answering;
-  await pr.hedge("review", "--lens", "risk:same", "--lens", "design", ...fixes);
-  const risk = lensBrief(pr, "2", "risk");
-
-  expect(design).toContain(testsBlock);
-  expect(risk).toContain("Lens: Risk\n");
-  expect(risk).not.toContain("TESTS:\n");
-  expect(risk).toContain("The Design lens alone reports a test");
+  const help = (await pr.hedge("review", "--help")).output;
+  expect(help).toContain("fresh-eyes row");
+  expect(help).toContain("off the security row to that family's lane");
 });

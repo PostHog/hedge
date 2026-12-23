@@ -33,7 +33,7 @@ afterEach(async () => {
 const ownerId = "U0OWNER";
 const botId = "U0HEDGEBOT";
 const owner = { name: "Nora Example", slackUserId: "U0SETTING", emoji: "t3code", captureEmoji: "brain" };
-const models: ModelRow[] = [{ role: "implementation", work: "Build", provider: "claude", model: "claude-opus-5-5", effort: "high" }];
+const models: ModelRow[] = [{ role: "implementation", work: "Build", provider: "claude", model: "claude-opus-5-6", effort: "high" }];
 const day = 86_400_000;
 
 const workOf = (admitted: Admission) => (admitted.outcome === "accepted" ? admitted.work : undefined);

@@ -21,9 +21,8 @@ runs:
       working-directory: engine
       env:
         CHANNEL: ${{ inputs.channel }}
-        VERSION: ${{ github.event.inputs.version }}
       run: |
-        tag=$VERSION
+        tag=$GITHUB_REF_NAME
         if [[ $CHANNEL == nightly ]]; then tag=nightly-$(date -u +%Y%m%d%H%M); fi
         bash "$GITHUB_ACTION_PATH/../../../scripts/package-release.sh" "$CHANNEL" "$tag" "$GITHUB_SHA" "$RUNNER_TEMP/release"
         if [[ -f $RUNNER_TEMP/release/manifest ]]; then echo "tag=$tag" >> "$GITHUB_OUTPUT"; fi
@@ -46,8 +45,8 @@ runs:
         cp "$BUNDLE" manifest.sigstore.json
         gh attestation verify manifest --repo PostHog/hedge --bundle manifest.sigstore.json \
           --signer-workflow "PostHog/hedge/.github/workflows/sign-$CHANNEL.yml" --signer-digest "$SIGNER" \
-          --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
-        flags=(--generate-notes)
-        if [[ $CHANNEL == nightly ]]; then flags=(--prerelease --latest=false --notes "Nightly build of $GITHUB_SHA"); fi
-        gh release create "$TAG" --repo PostHog/hedge --target "$GITHUB_SHA" --title "Hedge $TAG" \
+          --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+        flags=(--verify-tag --generate-notes)
+        if [[ $CHANNEL == nightly ]]; then flags=(--target "$GITHUB_SHA" --prerelease --latest=false --notes "Nightly build of $GITHUB_SHA"); fi
+        gh release create "$TAG" --repo PostHog/hedge --title "Hedge $TAG" \
           "${flags[@]}" hedge.bundle manifest manifest.sigstore.json
