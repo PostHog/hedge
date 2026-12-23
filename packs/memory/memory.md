@@ -28,12 +28,12 @@ Save what recurs and a future agent could not find by looking: a correction or a
   The types: `user` is a fact about me; `feedback` is a correction or preference from me, with its reason; `project` is a fact about ongoing work that the code does not show; `reference` is where outside information lives. Any type can live in any folder.
 
 - Add one line, `- [Title](path) — hook`, to the index of its folder. A repo memory goes in `projects/<repo>/INDEX.md`, with a path relative to that folder. Any other memory goes in `MEMORY.md` under `## General` or `## tech/<technology>`. A new repo index gets its own line in `MEMORY.md` under `## Repositories`.
-- After you edit an index, run `hedge dream budget ~/.agents/memory` and fix what it says about your files. An index over its limit loses its last lines at startup, and a `MEMORY.md` that grows past 180 lines stops the sync.
+- After you edit memory, run `hedge dream budget ~/.agents/memory` and fix what it says about your files. An index that is too long can lose its last lines at startup, and a `MEMORY.md` that grows past 180 lines stops the sync.
 - Name where a secret lives, never its value. A secret in a memory stops the sync until you remove it.
 
 ## Sync
 
-When your edits do not reach another machine, `~/.local/state/hedge/jobs/memory-sync.log` names what stopped the sync. After two machines edit the same memory:
+When your edits do not reach another machine, `~/.local/state/hedge/jobs/memory-sync.log` names what stopped the sync. After two machines change the same lines of a file:
 
-- An index keeps both machines' lines. When it holds two versions of one line, keep one.
-- In any other file, the machine that syncs last wins. The version it replaced goes to `.conflicts/` in the memory, as a `.lost` file that names the file it came from. Merge what it has into that file, then delete it.
+- An index keeps both versions. Keep one.
+- In a memory, the machine that syncs last wins. The version it replaced goes to `.conflicts/` in the memory, as a `.lost` file that names the file it came from. Merge what it has into that file, then delete it.
