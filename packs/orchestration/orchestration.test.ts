@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { basename, join } from "node:path";
 import { jobsAdapter, type HedgeTask, type T3Tasks } from "../../src/adapters/jobs/adapter.ts";
+import { install } from "../../src/files/install.ts";
 import type { AvailableSource } from "../../src/pack/types.ts";
 import { withLoopEntries } from "../../src/profile/loop-entries.ts";
 import { profileFrom } from "../../src/profile/profile.ts";
@@ -42,6 +43,16 @@ describe("the Orchestration pack", () => {
     expect(guide).toContain("the event that lets you take that step");
     expect(guide).toContain("a review request on the current head");
     expect(guide).toContain("A refused card leaves no pending question");
+  });
+
+  test("installs /out-of-office for each agent", async () => {
+    const home = temp.make("home-");
+    await install(home, withPack().files);
+    for (const dir of [".agents", ".claude", ".gemini/config"]) {
+      const skill = await Bun.file(join(home, dir, "skills/out-of-office/SKILL.md")).text();
+      const header = skill.match(/^---\n([\s\S]+?)\n---/);
+      expect(Bun.YAML.parse(header?.[1] ?? "")).toMatchObject({ name: "out-of-office", description: expect.stringMatching(/\S/) });
+    }
   });
 
   test("needs the Pull requests pack", () => {
