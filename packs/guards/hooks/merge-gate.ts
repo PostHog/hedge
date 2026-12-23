@@ -1,11 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Hook, printing, runHook, t3CodexHook } from "../../base/lib/hook.ts";
-import { shellCommand } from "../../base/lib/shell-words.ts";
+import { workflowOff } from "../../base/lib/project-workflow.ts";
+import { commandsIn, shellCommand, shellTools } from "../../base/lib/shell-words.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import { NoMode, startedFromSlack, t3Threads, type ReadThreads } from "../../pull-requests/lib/mode.ts";
 import { hookThread } from "../lib/codex-thread.ts";
-import { beforeDeadline, cardDeadline, isCardAsk, isRoundCard, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, slackCardRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
+import { beforeDeadline, cardDeadline, isCardAsk, isRoundCard, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, consentRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type MergeIntent, type ToolCall } from "../lib/merge-gate.ts";
 import { settingsIn } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
@@ -63,10 +64,27 @@ export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denia
   const round = await roundCardRisk(asks, io, settings.person, deadline);
   if (round.refusal) return deny(round.refusal);
   if (round.unchecked) logUnchecked(where.home, round.unchecked);
-  const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, deadline);
+  const off = workflowOff(where.home, call.cwd);
+  const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, deadline, off);
   if (check.refusal) return deny(check.refusal);
   if (check.unchecked) logUnchecked(where.home, check.unchecked);
   return undefined;
+}
+
+const quoted = /'[^']*'|"(?:[^"\\]|\\.)*"|\\./gs;
+
+function plainPrCall(command: string): boolean {
+  const [gh, ...others] = commandsIn(command);
+  return gh?.name === "gh" && gh.args[0] === "pr" && !others.length && !gh.rawPrefix.length && !gh.argExpands.some(Boolean)
+    && !gh.rawArgs.some((arg) => /[*?[{~]/.test(arg.replace(quoted, "")));
+}
+
+function mergesWorkflowOff(call: ToolCall, { targets, exempt = [], refusal }: MergeIntent, home: string): boolean {
+  const [target, ...others] = [...targets, ...exempt];
+  if (refusal || !target || others.length || target.compound || target.direct?.refusal) return false;
+  const { workdir = call.cwd } = call.tool_input ?? {};
+  if (workdir !== call.cwd || (shellTools.has(call.tool_name ?? "") && !plainPrCall(shellCommand(call.tool_input)))) return false;
+  return workflowOff(home, call.cwd) === target.repository.toLowerCase();
 }
 
 /** Refuses an enqueue or merge until `hedge proof gate` passed at the head of each open layer of the PR's stack, or the person's gate override covers that head, and while a layer holds a gap an agent accepted without the person's merge word for its head, exempt repositories included. */
@@ -84,6 +102,10 @@ export async function mergeGate(call: ToolCall, where: Where): Promise<Denial | 
     const at = await hookThread(where);
     const env = { ...at.env, HEDGE_SETTINGS: at.env.HEDGE_SETTINGS ?? settings.text };
     const io = at.gate ?? { ...realGateIO(at.home, env, at.threads, () => sharedEvents(at.home, env)), ...at.github };
+    if (mergesWorkflowOff(call, intent, where.home)) {
+      const slack = await startedFromSlack(at.home, at.env.T3CODE_THREAD_ID, at.threads ?? t3Threads(at.home));
+      return consentRisk([...intent.targets, ...intent.exempt ?? []], io, settings.person, slack);
+    }
     return mergeGateRisk(intent, io, settings.person);
   }, where.deadline);
   return refusal ? explained(refusal) : undefined;
@@ -117,7 +139,7 @@ export async function slackMergeGate(call: ToolCall, where: Where): Promise<Deni
     const settings = gateSettings(where.home);
     const env = { ...at.env, HEDGE_SETTINGS: at.env.HEDGE_SETTINGS ?? settings.text };
     const gate = at.gate ?? { ...realGateIO(at.home, env, at.threads, () => sharedEvents(at.home, env)), ...at.github };
-    return slackCardRisk(intent.targets, gate, settings.person);
+    return consentRisk(intent.targets, gate, settings.person, true);
   }, where.deadline);
   return refusal ? deny(refusal) : undefined;
 }

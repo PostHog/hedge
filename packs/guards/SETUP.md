@@ -30,13 +30,31 @@ start off. Ask with your question tool, in one call:
   or `master` of any other GitHub repository, unless its `AGENTS.md` says to
   push there. Add `--set guards.main-push-repos=<repos>`.
 
+To let a repository use its own workflow, the person can set
+`guards.workflow-off-repos` in their profile. Only the person changes it.
+List exact GitHub names separated by commas. For example,
+`example/project` covers `~/dev/github.com/example/project` and its linked
+worktrees. For a clone in another directory under home, write
+`example/project=~/dev/project`. Use the actual path with the same case.
+Run `hedge update` on each machine after changing the profile.
+
+Hedge checks the clone and its fetch and push destinations. A wildcard,
+an unknown checkout or a changed origin keeps the normal workflow. A
+matching session follows the repository's rules for building, direct
+pushes, review and proof. Run a push to origin or a merge on its own.
+Mixed commands keep the usual checks. Secret redaction, machine safeguards,
+Git hooks and GitHub's rules still apply. When enabled, the merge gate
+still checks the decision ledger for a person's “Keep it open” decision
+and requires Slack-started threads to get approval for merges and enqueues.
+Direct pushes have no PR approval step.
+
 `merge-gate` makes an agent's Trunk enqueue or merge wait for a
 `hedge proof gate` pass at the head of each open layer of the PR's stack, or
 for the person's gate override at that head. Turn it on only when the person
 proves PRs with the Quality gates pack: add `--workflows merge-gate=on`.
 Repositories that merge without the gate, such as their own tooling, go in
 `--set guards.merge-gate-exempt=<owner/name or owner/*, ...>`. In every
-repository, these included, a head with a proof gap that an agent accepted
+repository with the project workflow on, these included, a head with a proof gap that an agent accepted
 waits for the person's merge word for that head. That word is their "Merge"
 answer on a merge card, and it counts only in the T3 thread that asked it, so
 that thread merges or enqueues the PR itself.

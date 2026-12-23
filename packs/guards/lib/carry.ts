@@ -74,11 +74,11 @@ function refusal(unread: Unread) {
   return redactSecrets(`${lead}\n${named}\n${ways}`);
 }
 
-export async function carryRisk(command: string, cwd: string, home: string): Promise<string | undefined> {
+export async function carryRisk(command: string, cwd: string, home: string, off?: string): Promise<string | undefined> {
   const moving = runsGitBesidesPush(command, cwd);
   for (const pushed of pushesIn(command, cwd)) {
     if (optedOut(pushed)) continue;
-    const pulls = reviewedPulls(home, moving ? pushesTo(pushed) : updates(pushed));
+    const pulls = reviewedPulls(home, moving ? pushesTo(pushed) : updates(pushed)).filter((pull) => pull.repository.toLowerCase() !== off);
     if (!pulls.length) continue;
     const run = gitIn(pushed);
     const checks = moving

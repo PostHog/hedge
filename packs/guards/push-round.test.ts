@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
@@ -406,4 +406,22 @@ test.each([
   writeFileSync(join(reviews, "final-1", "round.json"), JSON.stringify({ ...round, round: "final", read: 1, scope: "final", base: head, from: head, commit: head, ...left }));
 
   expect(refusal(pr, "git push origin feature")).toContain(`review round final-1 of example/product#42 on ${head.slice(0, 12)} has no findings yet`);
+});
+
+describe("a push to a repository whose project workflow is off", () => {
+  test("skips only that repository's own review rounds, and only in a plain push from its known clone", async () => {
+    const pr = await checkout();
+    await reviewing(pr);
+    const clone = join(pr.home, "dev/github.com/example/product");
+    cpSync(pr.repository, clone, { recursive: true });
+    mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
+    writeFileSync(join(pr.home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.workflow-off-repos": "example/product" }));
+    const held = "review round 1 of example/product#42";
+    expect(refusal(pr, "git push origin feature", clone)).toBeUndefined();
+    expect(refusal(pr, "git push origin feature")).toContain(held);
+    expect(refusal(pr, "git status && git push origin feature", clone)).toContain(held);
+    const proof = join(pr.home, ".local/state/hedge/proof");
+    cpSync(join(proof, "example/product"), join(proof, "upstream/product"), { recursive: true });
+    expect(refusal(pr, "git push origin feature", clone)).toContain("review round 1 of upstream/product#42");
+  });
 });

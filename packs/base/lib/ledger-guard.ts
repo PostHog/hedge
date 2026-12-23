@@ -1,5 +1,6 @@
 import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { changesGuard } from "./guard-setting.ts";
 import { commandsIn, pipelinesIn, shellCommand, shellInput, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
@@ -11,12 +12,12 @@ const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "appro
 const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
 const migratedLedger = /^decisions\.jsonl\.(?:migrated|late-.*)$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name) || migratedLedger.test(name);
-const guardedFolders = ["source-inspections", "decisions", "slack-started"];
+const guardedEntries = ["source-inspections", "decisions", "slack-started", "settings.json"];
 const guardedFolderNames = new Set(["source-inspections"]);
-const decisionsFolder = /(?:^|\/)hedge\/+(?:decisions|slack-started)(?:\/|$)/;
+const expandedState = /(?:^|\/)hedge\/+(?:(?:decisions|slack-started)(?:\/|$)|settings\.json$)/;
 const expansion = /[$`]/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
-const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|(?:decisions|source-inspections|slack-started)(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
+const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:settings\.json|decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|(?:decisions|source-inspections|slack-started)(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 export const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
@@ -32,7 +33,7 @@ type ResolveState = { cache: Map<string, string>; probes: number };
 const newResolveState = (): ResolveState => ({ cache: new Map(), probes: 0 });
 
 const machinePerson = "the person who runs this machine";
-const ledgerWriters = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, and the pack source inspections";
+const ledgerWriters = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, the pack source inspections and the settings snapshot";
 export const commandReason = `Hedge blocked this command: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const editReason = `Hedge blocked this edit: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const unreadableReason = `Hedge blocked this call: the ledger guard could not read this call, because the hook input is not a tool call it knows. Stop and ask ${machinePerson}.`;
@@ -48,7 +49,7 @@ const mentionsLedger = (text: string) => {
   const words = wordsOf(text);
   const expands = expansion.test(text);
   const script = words.length > 1;
-  return words.some((word) => namesLedger(word) || (expands && decisionsFolder.test(normalize(word))) || (script && statePattern.test(normalize(word))));
+  return words.some((word) => namesLedger(word) || (expands && expandedState.test(normalize(word))) || (script && statePattern.test(normalize(word))));
 };
 const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
 
@@ -90,7 +91,7 @@ const inside = (root: string, path: string) => {
   const rest = relative(root, path);
   return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest) ? rest : undefined;
 };
-const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (isLedgerFile(rest) || guardedFolders.some((folder) => rest === folder || rest.startsWith(`${folder}/`)));
+const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (isLedgerFile(rest) || guardedEntries.some((entry) => rest === entry || rest.startsWith(`${entry}/`)));
 
 function stateRoots(home: string, state: ResolveState) {
   const root = join(home, stateFolder);
@@ -108,13 +109,14 @@ function isLedgerPath(path: string, home: string, state: ResolveState): boolean 
   return formsOf(path, state).some(
     (form) =>
       statePattern.test(form) ||
-      stateRoots(home, state).some((root) => isLedgerEntry(inside(root, form))) ||
+      (expansion.test(form) && expandedState.test(form)) ||
+      stateRoots(home, state).some((root) => form === root || isLedgerEntry(inside(root, form))) ||
       configRoots(home, state).some((root) => inside(root, form) === machineFile),
   );
 }
 
 const ledgerPaths = (home: string, state: ResolveState) => [
-  ...stateRoots(home, state).flatMap((root) => [...ledgerFiles, ...guardedFolders].map((entry) => join(root, entry))),
+  ...stateRoots(home, state).flatMap((root) => [...ledgerFiles, ...guardedEntries].map((entry) => join(root, entry))),
   ...configRoots(home, state).map((root) => join(root, machineFile)),
 ];
 
@@ -241,7 +243,8 @@ function callsLedgerAppend(command: Command, shadowed: ReadonlySet<string>): boo
 }
 
 export const writesLedger = (command: Command, shadowed: ReadonlySet<string> = emptySet) =>
-  [...command.writes, ...nonChdirPrefix(command, shadowed)].some(mentionsLedger)
+  changesGuard(command, "guards.workflow-off-repos")
+  || [...command.writes, ...nonChdirPrefix(command, shadowed)].some(mentionsLedger)
   || (!reads(command, shadowed) && [...command.args, command.chdir ?? ""].some(mentionsLedger))
   || callsLedgerAppend(command, shadowed);
 
@@ -363,7 +366,7 @@ function globWriteTargets(home: string, state: ResolveState): TargetPath[] {
     const prefix = toTargetPath(root);
     return [...mirrorTemplates, ...backupTargets].map((segment) => [...prefix, segment]);
   });
-  const guardedSubtrees = roots.flatMap((root) => guardedFolders.map((folder): TargetPath => [...toTargetPath(join(root, folder)), { kind: "subtree" }]));
+  const guardedSubtrees = roots.flatMap((root) => guardedEntries.map((entry): TargetPath => [...toTargetPath(join(root, entry)), { kind: "subtree" }]));
   return [...literalPaths, ...templated, ...guardedSubtrees];
 }
 
@@ -846,9 +849,16 @@ function writesLedgerAt(command: Command, cwd: string, home: string, state: Reso
     if (rawRemoved.length && rawRemoved.some((raw) => globMatches(raw, base, home, state, ancestorsOf(ledgerPaths(home, state)).map(toTargetPath), globOpts))) return true;
   }
   if (reads(command, shadowed) || changesFolder.has(name)) return false;
-  if ([...command.args, command.chdir ?? ""]
-    .flatMap((arg) => [arg, arg.slice(arg.indexOf("=") + 1)])
-    .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state))) return true;
+  // A directory destination can leave the file name implicit, including in -tDIR.
+  const protectedPath = (arg: string) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state);
+  if (protectedPath(command.chdir ?? "")) return true;
+  for (const arg of command.args) {
+    if (protectedPath(arg)) return true;
+    const equals = arg.indexOf("=");
+    if (equals >= 0 && protectedPath(arg.slice(equals + 1))) return true;
+    const target = /^-[a-zA-Z]*?t(.+)$/.exec(arg);
+    if (target && protectedPath(target[1])) return true;
+  }
   return command.rawArgs.some((raw) => globMatches(raw, base, home, state, targets, globOpts));
 }
 
@@ -1447,7 +1457,9 @@ export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, h
     if (!program) return unreadableReason;
     if (touchesSharedLedger(program)) return commandReason;
     try {
-      return shellRisk(program, cwd, home);
+      const workdir = text(tool_input.workdir);
+      return shellRisk(program, cwd, home)
+        ?? (workdir && workdir !== cwd ? shellRisk(program, located(workdir, cwd, home), home) : undefined);
     } catch (error) {
       return uncheckedReason(error);
     }

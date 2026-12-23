@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
@@ -12,10 +12,10 @@ isolateGit();
 const roots: string[] = [];
 afterAll(() => { cleanFixtures(); roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })); });
 
-async function refusal(pr: Checkout, command: string, folder = ".") {
+async function refusal(pr: Checkout, command: string, cwd = pr.repository) {
   const root = mkdtempSync(join(tmpdir(), "push-carry-root-"));
   roots.push(root);
-  return (await guardCall({ tool_name: "Bash", tool_input: { command }, cwd: join(pr.repository, folder) }, pr.home, root))?.hookSpecificOutput.permissionDecisionReason;
+  return (await guardCall({ tool_name: "Bash", tool_input: { command }, cwd }, pr.home, root))?.hookSpecificOutput.permissionDecisionReason;
 }
 
 const lensAnswer = (findings: string) => `FINDINGS:\n${findings}\nCOVERED: app.ts, feature.txt, limits.test.ts\n`;
@@ -228,10 +228,11 @@ describe("a push to a pull request past its review budget", () => {
 
   test("is refused from a subfolder when a Python test it changes is imported by code there", async () => {
     await fresh();
-    mkdirSync(join(pr.repository, "shop"));
+    const shop = join(pr.repository, "shop");
+    mkdirSync(shop);
     await pr.commit("shop/app.py", "from . import test_table\n");
     await pr.commit("shop/test_table.py", "rows = 1\n");
-    expect(await refusal(pr, "git push origin feature", "shop")).toContain("a change to a test that code imports: shop/test_table.py, imported by shop/app.py");
+    expect(await refusal(pr, "git push origin feature", shop)).toContain("a change to a test that code imports: shop/test_table.py, imported by shop/app.py");
   });
 
   test("passes an exact revert of a commit since the read, and refuses one that is not exact", async () => {
@@ -305,4 +306,24 @@ test("a danger PR keeps its extra read at the push: the push passes at its level
   await finishWith(pr, "final-2", "No findings.\n");
   await pr.commit("feature.txt", "greet all members\n");
   expect(await refusal(pr, "git push origin feature")).toStartWith("Hedge blocked this push: example/product#42 has spent its review budget of 3 reads at review level low with a danger read, ");
+});
+
+test("a repository whose project workflow is off skips its own carry check, and keeps the one of a pull request elsewhere", async () => {
+  const { pr } = await spentBudget();
+  await pr.commit("feature.txt", "greet each member\n");
+  const clone = join(pr.home, "dev/github.com/example/product");
+  cpSync(pr.repository, clone, { recursive: true });
+  mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
+  const settings = join(pr.home, ".local/state/hedge/settings.json");
+  writeFileSync(settings, "{}");
+  expect(await refusal(pr, "git push origin feature", clone)).toContain("example/product#42 has spent its review budget");
+  writeFileSync(settings, JSON.stringify({ "guards.workflow-off-repos": "example/product" }));
+  expect(await refusal(pr, "git push origin feature", clone)).toBeUndefined();
+  expect(await refusal(pr, "git push origin feature")).toContain("example/product#42 has spent its review budget");
+  expect(await refusal(pr, "git status && git push origin feature", clone)).toContain(moving);
+  const proof = join(pr.home, ".local/state/hedge/proof");
+  cpSync(join(proof, "example/product"), join(proof, "upstream/product"), { recursive: true });
+  await pr.git("-C", clone, "remote", "add", "upstream", "https://github.com/upstream/product.git");
+  await pr.git("-C", clone, "update-ref", "refs/remotes/upstream/main", "refs/remotes/origin/main");
+  expect(await refusal(pr, "git push origin feature", clone)).toContain("upstream/product#42 has spent its review budget");
 });

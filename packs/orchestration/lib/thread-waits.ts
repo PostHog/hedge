@@ -45,18 +45,34 @@ const holdsCompletion = (task: ShellTask) => task.awaited === true || !["command
 const awaitsWork = (thread: ShellThread) => Boolean(thread.blockedOnThreadWait) || (thread.pendingBackgroundTasks ?? []).some(holdsCompletion);
 const maxChildDepth = 8;
 
-function waitsOnSubagent(threads: ShellThread[], parent: ShellThread, depth = 0): boolean {
+function someSubagent(threads: ShellThread[], parent: ShellThread, matches: (child: ShellThread) => boolean, depth = 0): boolean {
   return depth < maxChildDepth && threads.some((child) => subagentParent(child) === parent.id && !child.settledAt && !child.archivedAt && !child.deletedAt
-    && (Boolean(child.activeRunId || child.pendingRuntimeRequest || runningStatuses.includes(child.activityRunStatus ?? child.status))
-      || awaitsWork(child) || waitsOnSubagent(threads, child, depth + 1)));
+    && (matches(child) || someSubagent(threads, child, matches, depth + 1)));
 }
 
+const busy = (child: ShellThread) => Boolean(child.activeRunId || child.pendingRuntimeRequest || runningStatuses.includes(child.activityRunStatus ?? child.status)) || awaitsWork(child);
+
 export const isSnoozed = (thread: ShellThread, now = Date.now()) => Boolean(thread.snoozedUntil && Date.parse(thread.snoozedUntil) > now);
+
+export function needsUserAction(thread: ShellThread, after?: string | null, tasks = thread.pendingBackgroundTasks): boolean {
+  const marked = tasks?.filter((task) => task.needsUserAction === true);
+  if (!marked?.length) return false;
+  if (!after) return true;
+  const request = thread.pendingRuntimeRequest as { kind?: string; createdAt?: string } | null;
+  let newest = request?.kind === "user_input" ? request.createdAt : undefined;
+  for (const { needsUserActionAt } of marked) {
+    if (needsUserActionAt && (!newest || needsUserActionAt > newest)) newest = needsUserActionAt;
+  }
+  return !newest || !(Date.parse(newest) <= Date.parse(after));
+}
+
+export const childNeedsUserAction = (threads: ShellThread[], parent: ShellThread) =>
+  someSubagent(threads, parent, (child) => child.creationSource !== "provider" && needsUserAction(child));
 
 export const awaitsChecks = ({ snapshot, watch }: NonNullable<ShellThread["pullRequests"]>[number]) =>
   Boolean(watch) && !["merged", "closed"].includes(snapshot?.state?.toLowerCase() ?? "open") && (checksRun(watch!) || Boolean(watch!.awaitingApproval?.length));
 
-export const waits = (threads: ShellThread[], thread: ShellThread) => awaitsWork(thread) || waitsOnSubagent(threads, thread);
+export const waits = (threads: ShellThread[], thread: ShellThread) => awaitsWork(thread) || someSubagent(threads, thread, busy);
 
 export async function withinDeadline<T>(run: (signal: AbortSignal) => Promise<T | undefined>, deadline?: () => Promise<void>): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;

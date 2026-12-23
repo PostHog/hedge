@@ -221,7 +221,7 @@ export function localDigests(home: string, machine: string, since: number, env: 
   const cutoff = new Date(since).toISOString();
   const chosen = [...claude, ...codex].filter((digest) => belongsToDream(digest, home, env) === dreams);
   for (const item of chosen) {
-    item.entries = item.entries.filter((entry) => !entry.at || entry.at >= cutoff);
+    item.entries = item.entries.filter((entry) => entry.at >= cutoff);
     const shown = indexesShown(home, item.session);
     if (shown) item.indexesLoaded = shown;
   }
@@ -234,16 +234,22 @@ export function redactDigest(item: Digest): Digest {
   return { ...item, ...(redactValue(text) as Omit<Digest, "tokens" | "effort">), tokens: count(tokens), ...(counted ? { effort: counted } : {}) };
 }
 
-export function digestLines(home: string, machine: string, since: number, now: number, env: Env): string {
-  let output = localDigests(home, machine, since, env).map((item) => `${JSON.stringify(redactDigest(item))}\n`).join("");
+export function* digestSources(home: string, machine: string, since: number, now: number, env: Env) {
+  yield { machine, text: localDigests(home, machine, since, env).map((item) => `${JSON.stringify(redactDigest(item))}\n`).join("") };
   const inbox = inboxDir(home, env);
   for (const file of existsSync(inbox) ? readdirSync(inbox).sort() : []) {
     const path = join(inbox, file);
     const modified = statSync(path).mtimeMs;
     if (modified < now - sessionKeepDays * day) rmSync(path, { force: true });
-    else if (modified >= since) output += readFileSync(path, "utf8");
+    else if (modified >= since) {
+      const box = /^(box-[a-z0-9-]+)-\d+\.jsonl$/.exec(file)?.[1];
+      if (box) yield { machine: box, text: readFileSync(path, "utf8") };
+    }
   }
-  return output;
+}
+
+export function digestLines(home: string, machine: string, since: number, now: number, env: Env): string {
+  return [...digestSources(home, machine, since, now, env)].map((source) => source.text).join("");
 }
 
 export async function saveBoxDigests(coder: Pick<Coder, "ssh">, box: string, home: string, env: Env, now: () => number = Date.now): Promise<void> {

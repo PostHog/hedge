@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { AvailableSource } from "../../../src/pack/types.ts";
-import { tempDirs } from "../../../src/testing/git.ts";
+import { git, isolateGit, tempDirs } from "../../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../../src/testing/packs.ts";
 import { dispatch } from "../../base/hooks/run.ts";
 import { asksForDecision } from "../lib/prose-question.ts";
@@ -186,6 +186,73 @@ describe("the hidden thread check", () => {
     ["watching a run that waits on an approval", watched({ passed: true, failedChecks: [], awaitingApproval: ["deploy"] })],
   ])("blocks a prose question while the thread is %s", async (_, thread) => {
     expect(await check(thread as Partial<ShellThread>)).toMatchObject({ decision: "block" });
+  });
+
+  test("a task that needs the user brings the thread back even with other work in flight", async () => {
+    const monitor = { taskId: "task", kind: "monitor", awaited: true };
+    const login = { taskId: "login", kind: "command", awaited: true, needsUserAction: true };
+    const thread = { ...watched({ passed: false }), pendingRuntimeRequest: null, pendingBackgroundTasks: [monitor, login] };
+    expect(await check(thread, "Waiting for your sign-in.")).toBeUndefined();
+    expect(await check({ ...thread, pendingBackgroundTasks: [monitor] }, "Waiting for your sign-in.")).toMatchObject({ decision: "block" });
+  });
+
+  test("during Stop only the active provider's sign-in can surface a watched thread", async () => {
+    const thread = { id: asker, title: "Login", projectId: "p", status: "running", activeRunId: "run", pendingBackgroundTasks: [], ...watched({ passed: false }) };
+    const login = { taskId: "login", kind: "command", awaited: true, needsUserAction: true };
+    const projection = {
+      thread: { activeProviderThreadId: "provider" },
+      providerThreads: [{ id: "provider", pendingBackgroundTasks: [login] }, { id: "other", pendingBackgroundTasks: [] }],
+    };
+    const stub = await startT3Stub({ shell: { projects: [], threads: [thread] }, projections: { [asker]: projection } });
+    try {
+      const stop = () => guardStop({ transcript_path: transcript(claudeSays("Waiting for your sign-in.")) }, stub.home, asker);
+      expect(await stop()).toBeUndefined();
+      projection.thread.activeProviderThreadId = "other";
+      expect(await stop()).toMatchObject({ decision: "block" });
+      projection.providerThreads = [];
+      expect(await stop()).toMatchObject({ decision: "block" });
+    } finally {
+      await stub.stop();
+    }
+  });
+
+  test("T3 rolls a child action up to its owner, unlike an ordinary wait or a fork", async () => {
+    const root = { id: asker, title: "Owner", projectId: "p", status: "running", ...watched({ passed: false }) };
+    const child = { ...root, id: "child", status: "completed", lineage: { parentThreadId: asker, relationshipToParent: "subagent" } };
+    const task = { kind: "command", awaited: true, needsUserAction: true };
+    const leaf = { ...child, creationSource: "mcp", id: "leaf", lineage: { ...child.lineage, parentThreadId: child.id }, pendingBackgroundTasks: [task] };
+    const stop = () => guardStop({ transcript_path: transcript(claudeSays(question)) }, home(), asker, hiddenIn(async () => ({ threads: [root, child, leaf] })));
+    expect(await stop()).toBeUndefined();
+    task.needsUserAction = false;
+    expect(await stop()).toMatchObject({ decision: "block" });
+    task.needsUserAction = true;
+    leaf.creationSource = "provider";
+    expect(await stop()).toMatchObject({ decision: "block" });
+    leaf.creationSource = "mcp";
+    child.lineage.relationshipToParent = "fork";
+    expect(await stop()).toMatchObject({ decision: "block" });
+  });
+
+  test("a snooze uses the newest known action time, even when another action is undated", async () => {
+    const snooze = { snoozedAt: "2026-12-01T12:00:00Z", snoozedUntil: "2999-01-01T00:00:00Z" };
+    const action = (needsUserActionAt: string) => ({ kind: "monitor", awaited: true, needsUserAction: true, needsUserActionAt });
+    const undated = { kind: "command", awaited: true, needsUserAction: true };
+    const first = action(snooze.snoozedAt);
+    const older = action("2026-12-01T11:00:00Z");
+    expect(await check({ ...snooze, pendingBackgroundTasks: [undated] })).toBeUndefined();
+    expect(await check({ ...snooze, pendingBackgroundTasks: [undated, older] })).toMatchObject({ decision: "block" });
+    expect(await check({ ...snooze, pendingBackgroundTasks: [older, undated] })).toMatchObject({ decision: "block" });
+    expect(await check({ ...snooze, pendingBackgroundTasks: [first] })).toMatchObject({ decision: "block" });
+    expect(await check({ ...snooze, pendingBackgroundTasks: [first, action("2026-12-01T12:01:00Z")] })).toBeUndefined();
+  });
+
+  test("an open card and a marked task share the same snooze cutoff", async () => {
+    const snooze = { snoozedAt: "2026-12-01T12:00:00Z", snoozedUntil: "2999-01-01T00:00:00Z" };
+    const pendingRuntimeRequest = { id: "question", kind: "user_input", createdAt: "2026-12-01T11:00:00Z" };
+    const task = { kind: "command", awaited: true, needsUserAction: true };
+    expect(await check({ ...snooze, pendingRuntimeRequest, pendingBackgroundTasks: [task] })).toMatchObject({ decision: "block" });
+    pendingRuntimeRequest.createdAt = "2026-12-01T13:00:00Z";
+    expect(await check({ ...snooze, pendingRuntimeRequest, pendingBackgroundTasks: [{ ...task, needsUserActionAt: snooze.snoozedAt }] })).toBeUndefined();
   });
 
   test("blocks a prose question while Claude runs a background agent", async () => {
@@ -376,6 +443,16 @@ describe("the wake guard", () => {
   const watching = (watch: object) => ({ pullRequests: [{ repository: "o/r", number: 140205, url: "https://github.com/o/r/pull/140205", snapshot: { state: "open" }, watch: { headSha: "abc", passed: true, failedChecks: [], awaitingApproval: [], checksPending: false, ...watch } }] });
   const queuedWatch = watching({});
   const watchTask = { kind: "monitor", taskId: "pull-request-watch:github.com/o/r#140205" };
+
+  test("only the selected checkout skips the end-of-turn check", async () => {
+    isolateGit();
+    const root = home("Robin", { "guards.workflow-off-repos": "example/project" });
+    const cwd = join(root, "dev/github.com/example/project");
+    git(root, "init", "-q", cwd);
+    git(cwd, "remote", "add", "origin", "https://github.com/example/project.git");
+    expect((await ends({}, waitLine, { cwd: root }, root))?.decision).toBe("block");
+    expect(await ends({}, waitLine, { cwd }, root)).toBeUndefined();
+  });
 
   test("sends back once a top-level thread that ends on a wait line with nothing that can wake it", async () => {
     const blocked = await ends({});
