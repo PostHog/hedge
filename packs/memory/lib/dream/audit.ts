@@ -58,7 +58,7 @@ function sessionOf(digests: Digest[], session: string): Digest | undefined {
   return found;
 }
 
-const shortName = (machine: string) => machine.split(".")[0]!;
+const shortName = (machine: string) => machine.replace(/^[^@]+@/, "").replace(/^coder\./, "").split(".")[0]!;
 
 function ranDuring(digests: Digest[], session: string, windows: SyncWindow[]) {
   return digests.some((item) => item.session === session && windows.some((window) =>

@@ -13,7 +13,7 @@ import { answered, packList, packsStep, picksFrom, title, plansStep, settingStep
 import { realMachine, type Machine } from "./commands.ts";
 import { inboxSteps } from "./inbox.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
-import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
+import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox } from "./devbox.ts";
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
@@ -276,7 +276,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     }),
     steps: (host, plan, packs) => {
       const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
-      return [hub.register, ...devboxSteps(host, { terminal, packs, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
+      return [hub.register, ...devboxSteps(host, { localMachine: machine, terminal, packs, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
     },
   };
   const check = () =>
@@ -362,7 +362,7 @@ function usesTeamPack(context: QuestionContext, machine: KnownMachine) {
 
 type Topology = Pick<Profile, "hub" | "devboxes" | "systems">;
 
-type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, plan: { ai: DevboxContext["plan"]; models: DevboxContext["models"] }, packs: string[]): Step[] };
+type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, plan: Plan, packs: string[]): Step[] };
 
 function planFor(context: QuestionContext, machine: KnownMachine) {
   const draft = context.draft.packs ? context.draft : { ...context.draft, ...picksFrom(context.flags, context.catalog) };
