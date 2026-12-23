@@ -287,6 +287,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     }),
     steps: (host, plan, packs) => {
       const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
+      if (!progress.done.includes(hub.register.id)) requireRefresh();
       return [hub.register, ...devboxSteps(host, { localMachine: machine, terminal, packs, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
     },
   };

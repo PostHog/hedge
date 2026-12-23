@@ -132,6 +132,39 @@ describe("hedge setup with a devbox", () => {
     expect(result.output).toContain("✓ The hub, coder.hedge-hub, linked coder.hedge-node-1 in T3 Code.");
   });
 
+  test("a cached setup cannot resume a pending devbox registration until the profile is verified", async () => {
+    const home = temp.make("home-");
+    const args = ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "coder.hedge-node-1"];
+    const down = fakeMachine(home, {}, { hubDown: true });
+    expect((await hedgeSetup(home, args, [], down, undefined, 0, "linux", nameHub)).code).toBe(0);
+    const profile = profilePath(home);
+    const localHead = await spawnGit(profile, "rev-parse", "HEAD");
+    const remote = githubRepo(home, "nora/nora-hedge");
+    const writer = temp.make("writer-");
+    await spawnGit(writer, "clone", "-q", remote, ".");
+    const file = join(writer, "hedge.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), devboxes: [] }));
+    await spawnGit(writer, "commit", "-qam", "Remove the node on another machine");
+    await spawnGit(writer, "push", "-q");
+    const remoteHead = await spawnGit(remote, "rev-parse", "HEAD");
+
+    const box = fakeMachine(home);
+    const exec = box.machine.exec;
+    box.machine.exec = (cmd, options) => cmd.join(" ") === "gh api user --jq .login"
+      ? Promise.resolve({ code: 1, output: "offline", stdout: "" }) : exec(cmd, options);
+    const result = await hedgeSetup(home, ["--chat"], [], box);
+    expect(await spawnGit(remote, "rev-parse", "HEAD")).toBe(remoteHead);
+    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(localHead);
+    expect(box.hubUpdates).toEqual([]);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("refresh your profile");
+
+    const recovered = fakeMachine(home);
+    expect((await hedgeSetup(home, ["--chat"], [], recovered)).code).toBe(0);
+    expect(recovered.hubUpdates).toEqual(["coder.hedge-hub"]);
+    expect((await pushedAnswers(home)).devboxes).toEqual(["coder.hedge-node-1"]);
+  });
+
   test("hedge setup run again has the hub take the node, then applies the node's profile and links it from the hub, when the hub could not take it on an earlier run that stopped or finished", async () => {
     for (const [polls, firstCode] of [[{ "box:github": 1 }, 2], [{}, 0]] as const) {
       const home = temp.make("home-");
