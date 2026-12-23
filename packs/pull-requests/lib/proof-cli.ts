@@ -582,8 +582,8 @@ panel gap (gap --kind panel) stands in for the panel. The review also carries ac
 an earlier commit of the PR, and single-parent commits that only change, add, or delete test files, named *.test.*, *.spec.*, *_test.go, *_test.py or test_*.py, or snapshots in __snapshots__, as regular
 files with an unchanged mode. A mode change, a symlink, a comment, a file in a test folder, or a test
 file whose name other code holds, such as an import of limits.test.ts, needs a review. For a Python test, a function
-or a method of the same name, a parameter and its reads, an attribute the file sets on self or cls, and a comment do not
-count. Every other use does. The gate then prints "final read carried from <sha>: test-only delta" or "revert of a PR commit", and the receipt in
+or a method of the same name, a parameter and its reads, and a comment do not count, unless the file has a star import.
+Every other use does. The gate then prints "final read carried from <sha>: test-only delta" or "revert of a PR commit", and the receipt in
 carried/<HEAD>.json names the quiet commits and the reason. Evidence carries across the same quiet commits and clean
 base merges, and the gate line names them; the judge reads that carry as checked by code. When every file of this diff
 is such a test file, the judge learns the diff is test-only, so a critical path that only test files match does not

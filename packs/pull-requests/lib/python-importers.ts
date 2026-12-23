@@ -1,5 +1,6 @@
 const pythonToken = /#[^\n]*|\\\n|[^\S\n]+|"""[^\\"]*(?:(?:\\[\s\S]|"(?!""))[^\\"]*)*"""|'''[^\\']*(?:(?:\\[\s\S]|'(?!''))[^\\']*)*'''|"(?!"")(?:\\[\s\S]|[^\\"\n])*"|'(?!'')(?:\\[\s\S]|[^\\'\n])*'|\p{ID_Continue}+|[\s\S]/gu;
 const skipped = /^(?:#|\\\n|[^\S\n])/;
+const otherEncoding = /^(?:[^\r\n]*(?:\r\n?|\n))?[^\r\n]*#[^\r\n]*coding[:=](?![ \t]*utf-?8\b)/i;
 const formatted = /^(?:[ft]r?|r[ft])$/i;
 
 export const readsAsPython = (path: string, source: string) =>
@@ -17,33 +18,31 @@ function parametersIn(statement: string[]) {
   return found;
 }
 
-// Every use of a name counts, except a call or a definition, a parameter and its reads, an attribute of self or cls
-// that this file sets, and a comment.
+// Every use of a name counts, except a call or a definition, a parameter and its reads, and a comment. In a file with a
+// star import or an encoding other than UTF-8, those count too.
 export function mayReachModule(source: string, modules: string[]) {
   const escaped = modules.map((module) => module.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const named = new RegExp(`(?<!\\w)(?:${escaped.join("|")})(?!\\w)`);
   const names = new Set(modules);
-  const [parameters, reads, attributesSet, attributesRead] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
+  const [parameters, reads] = [new Set<string>(), new Set<string>()];
   let depth = 0;
-  let starImport = false;
   let statement: string[] = [];
   const reaches = () => {
     const imports = statement.indexOf("import");
-    if (imports >= 0 && statement[imports + 1] === "*") starImport = true;
+    if (imports >= 0 && statement[imports + 1] === "*") return true;
     const declared = parametersIn(statement);
     return statement.some((name, index) => {
-      const [before, after] = [statement[index - 1], statement[index + 1]!];
+      const after = statement[index + 1];
       // A module cannot be called, so a name before "(" is a function, a method, or a class.
       if (!names.has(name) || after === "(") return false;
-      if (imports >= 0) return true;
-      if (before === "." && !["self", "cls"].includes(statement[index - 2]!)) return true;
-      if (before === ".") (index === 2 && ["=", ":"].includes(after) ? attributesSet : attributesRead).add(name);
-      else if (declared.has(index)) parameters.add(name);
+      if (imports >= 0 || statement[index - 1] === ".") return true;
+      if (declared.has(index)) parameters.add(name);
       else if ((after === "=" && statement[index + 2] !== "=") || (index === 0 && after === ":")) return true;
       else reads.add(name);
       return false;
     });
   };
+  if (otherEncoding.test(source)) return true;
   for (const [token] of `${source}\n`.replace(/\r\n?/g, "\n").matchAll(pythonToken)) {
     if (skipped.test(token)) continue;
     if (/^["']/.test(token)) {
@@ -60,5 +59,5 @@ export function mayReachModule(source: string, modules: string[]) {
     if (reaches()) return true;
     statement = [];
   }
-  return depth > 0 || (starImport && reads.size > 0) || !reads.isSubsetOf(parameters) || !attributesRead.isSubsetOf(attributesSet);
+  return depth > 0 || !reads.isSubsetOf(parameters);
 }
