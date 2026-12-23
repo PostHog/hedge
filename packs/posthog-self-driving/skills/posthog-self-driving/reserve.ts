@@ -4,33 +4,62 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { tryLock } from "../../../../src/lock.ts";
 
+const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+function replace(root: string, file: string, record: string) {
+  const pending = join(root, `reserve.${crypto.randomUUID()}`);
+  writeFileSync(pending, record + "\n", { flag: "wx", mode: 0o600 });
+  renameSync(pending, file);
+}
+
 export function takeSlot(home: string, repo: string, project: string, limit: number, input: string, today: Date, owner = "manual") {
   if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(repo) || !/^[1-9]\d*$/.test(project)) throw new Error("Expected owner/repo and project number");
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Expected a positive Inbox limit");
+  if (!owner || /\s/.test(owner)) throw new Error("Expected one owner");
   const root = join(home, ".local/state/hedge/posthog-self-driving", repo, project);
   const lock = tryLock(join(root, "reserve.lock"));
-  if (!lock) return "busy";
+  if (!lock) return input.startsWith("bind ") || input.startsWith("promote\n") ? "locked" : "busy";
   try {
     if (input === "scan" || /^(complete|retry|recover) \d{4}-\d{2}-\d{2}(\n[^\n]+)?$/.test(input)) return scan(join(root, "scans"), input, today, owner);
     const claims = join(root, "claims");
     mkdirSync(claims, { recursive: true, mode: 0o700 });
-    const active = readdirSync(claims);
-    if (input === "capacity") return active.length >= limit ? "full" : "available";
-    const record = input.startsWith("clear\n") ? input.slice(6) : undefined;
-    const id = (record === undefined ? input : record.split(/\s/)[0]!).toLowerCase();
-    if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)) throw new Error("Expected a report UUID");
+    const records = new Map(readdirSync(claims).map(name => [name, readFileSync(join(claims, name), "utf8").trim()]));
+    const batch = [...records.values()].filter(record => record.endsWith("\ntriage"));
+    const full = records.size - batch.length >= limit;
+    if (input === "capacity") return full ? "full" : "available";
+    const [command = "", ...lines] = input.split("\n");
+    const record = lines.join("\n");
+    const id = (lines.length ? lines[0]!.split(" ")[0]! : input).toLowerCase();
+    if (!uuid.test(id)) throw new Error("Expected a report UUID");
     const body = `${project}:${id}`;
     const hash = createHash("sha1").update(`blob ${body.length}\0${body}`).digest("hex").slice(0, 12);
     const file = join(claims, hash);
-    if (record !== undefined) {
-      if (!active.includes(hash) || readFileSync(file, "utf8").trim() !== record) return "busy";
-      unlinkSync(file);
-      return "cleared";
+    const branch = `hedge/inbox-${hash}`;
+    const triage = command === "triage";
+    if (lines.length && !triage) {
+      if (records.get(hash) !== record) return "busy";
+      if (command === "clear") {
+        unlinkSync(file);
+        return "cleared";
+      }
+      if (!lines[1]?.startsWith(owner + " ")) return "busy";
+      if (command.startsWith("bind ")) {
+        const claim = command.slice(5);
+        if (!uuid.test(claim) || lines[0] !== id) return "busy";
+        replace(root, file, `${id} ${claim}\n${lines.slice(1).join("\n")}`);
+        return "bound";
+      }
+      if (command !== "promote" || lines.length !== 3 || lines[2] !== "triage" || !uuid.test(lines[0]!.split(" ")[1] ?? "")) return "busy";
+      if (full) return "full";
+      replace(root, file, lines.slice(0, 2).join("\n"));
+      return branch;
     }
-    if (active.includes(hash)) return "busy";
-    if (active.length >= limit) return "full";
-    writeFileSync(file, `${id}\n${owner} ${today.toISOString()}\n`, { flag: "wx", mode: 0o600 });
-    return `hedge/inbox-${hash}`;
+    if (records.has(hash)) return "busy";
+    if (triage && owner === "manual") throw new Error("Batch triage needs a T3 thread");
+    if (triage && (!uuid.test(record) || batch.some(r => !r.includes(`\n${owner} `)))) return "busy";
+    if (full || (triage && batch.length >= 5)) return "full";
+    writeFileSync(file, `${id}\n${owner} ${today.toISOString()}${triage ? "\ntriage" : ""}\n`, { flag: "wx", mode: 0o600 });
+    return branch;
   } finally {
     lock.release();
   }
@@ -60,6 +89,6 @@ function scan(folder: string, input: string, today: Date, owner: string) {
 }
 
 if (import.meta.main) {
-  const [repo, project, limit] = Bun.argv.slice(2);
-  console.log(takeSlot(homedir(), repo ?? "", project ?? "", Number(limit), (await Bun.stdin.text()).trim(), new Date(), Bun.env.T3CODE_THREAD_ID));
+  const [repo, project, limit, owner] = Bun.argv.slice(2);
+  console.log(takeSlot(homedir(), repo ?? "", project ?? "", Number(limit), (await Bun.stdin.text()).trim(), new Date(), Bun.env.T3CODE_THREAD_ID ?? owner));
 }

@@ -43,6 +43,13 @@ Use `hedge set` to adjust these settings.
   The default is the whole repository.
 - `posthog-self-driving.limit` caps active fixes, including open drafts.
   It starts at one. Raise it to let the next run fill more slots.
+  To run fixes in parallel, ask for batch triage in the task prompt.
+  For example, “Keep three fixes active. Investigate five reports at a
+  time and post an investigation note on each report.” Set the limit to
+  three. Notes are visible to others in the Inbox. Each investigation
+  needs its own claim. Only confirmed fixes count against the limit.
+  Refill on PR closure while monitoring the rollout. More workers use
+  more model tokens and CI time.
 - `posthog-self-driving.scan` names quality checks and signal sources, for
   example, “check the checkout flow against errors, latency and drop-offs”.
   When set, the first run each week checks those sources and files up to
