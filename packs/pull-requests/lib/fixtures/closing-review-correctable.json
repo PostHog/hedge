@@ -1,0 +1,1 @@
+{"decision":"CORRECTABLE","objection":"greet() returns \"Hello undefined\" instead of \"Hello guest\". Add the guest fallback and a regression test asserting that greet() returns \"Hello guest\"."}
