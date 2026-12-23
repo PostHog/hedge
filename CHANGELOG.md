@@ -35,6 +35,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - Panel reviewers count style only when it breaks a rule of the repository.
 - `hedge decisions` prints only the decisions table, without the
   "Involvement" line.
+- The pull request guide no longer asks for test-first work. Each behavior
+  change still needs a test that fails without it.
 
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 
@@ -560,6 +562,27 @@ _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](ht
   writes to end a gate pass.
 - Count the `pull-requests.gateOnCandidate` trial with this command. The
   ledger guard still refuses an agent's own read of the ledger file over SSH.
+
+### Shorter agent rules
+
+- The rules every session loads are about a fifth shorter. Agents decide
+  routine matters themselves and ask you only when a rule or the mode
+  reserves the decision, or when your answer changes the outcome.
+- A final reply ends with one line that names your next action. The fixed
+  sentences, the summary block and the mode suffix are gone.
+- In mode supervised, agents use the review level Hedge derives and ask
+  only when they want another one.
+- When you type "ship it" for a pull request, agents do not ask you again,
+  unless it has turned critical, a person objects, or a proof gap came up
+  that you have not seen. A pull request that a bot or another person
+  opened needs your word by name, in every mode.
+  The merge hook cannot read a typed "ship it" yet, so it can still make the
+  agent ask you on a card.
+- In mode auto, agents no longer build an explainer before every merge card.
+  In mode full, the council gives one round of advice without scores, and the
+  final report is short.
+- Commands and procedures live in the guides, which agents open when the
+  work needs them.
 
 ## [2026-12-08]
 

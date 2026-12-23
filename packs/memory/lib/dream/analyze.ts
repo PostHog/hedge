@@ -318,6 +318,10 @@ function reachedLines(run: string): string[] {
   return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter((line) => line.startsWith("Reached: ")) : [];
 }
 
+function sourceText(value: string): string {
+  return value.replace(/[^\p{L}\p{M}\p{N} -]/gu, (char) => /[\p{C}\p{Zl}\p{Zp}]/u.test(char) ? "�" : `&#${char.codePointAt(0)};`);
+}
+
 function report(run: string, all: Array<{ file: string; item: Digest }>, cut: number, failed: string[]): string {
   const byKind = new Map<string, string[]>();
   const machines = new Set<string>();
@@ -331,7 +335,8 @@ function report(run: string, all: Array<{ file: string; item: Digest }>, cut: nu
     for (const finding of readFindings(path).findings) {
       const kind = finding.reach === "one-off" ? "one-off" : finding.kind;
       const lines = byKind.get(kind) ?? [];
-      lines.push(`- (${finding.importance}) [${kind === "one-off" ? `${finding.kind}, ` : ""}${finding.scope}] {${finding.topic ?? "no topic"}} ${finding.claim}${finding.memory ? ` Memory: \`${finding.memory}\`.` : ""}\n  Evidence: ${finding.evidence.replaceAll("\n", " ")}\n  Session: ${item.machine} ${item.provider} ${item.session} (${item.repo})`);
+      const source = [item.machine, item.provider, item.session, item.repo].map(sourceText);
+      lines.push(`- (${finding.importance}) [${kind === "one-off" ? `${finding.kind}, ` : ""}${finding.scope}] {${finding.topic ?? "no topic"}} ${finding.claim}${finding.memory ? ` Memory: \`${finding.memory}\`.` : ""}\n  Evidence: ${finding.evidence.replaceAll("\n", " ")}\n  Session: ${source[0]} ${source[1]} ${source[2]} (${source[3]})`);
       byKind.set(kind, lines);
     }
   }

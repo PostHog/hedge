@@ -201,6 +201,20 @@ test("audit exits 1 and writes no audit when the memory checkout cannot fetch", 
   expect(existsSync(join(run, "audit.md"))).toBe(false);
 });
 
+test.each(["coder.devbox-1", "me@coder.devbox-1"])("audit matches a collected %s session to its sync commit", async (alias) => {
+  const { home, run } = await hubWithSyncedNotes();
+  rmSync(join(run, "digests/s-1.json"));
+  const { asked, check } = checker();
+  const item = digest({ machine: "other", memoryWrites: ["tech/trap.md"] });
+  const { io } = quietIo(home, {
+    git: realGit, checker: () => check, peers: () => [alias],
+    onPeer: async () => ({ code: 0, stdout: JSON.stringify(item), stderr: "" }),
+  });
+  expect(await dreamCommand(["collect"], io)).toBe(0);
+  expect(await dreamCommand(["audit", run], io)).toBe(0);
+  expect(named(asked)).toContain("tech/trap.md");
+});
+
 test("prepare collects, analyzes, audits, adds the dream's worktree outside the state folder, and prints the run and the worktree", async () => {
   const { home, run } = await hubWithSyncedNotes();
   const { check } = checker();
