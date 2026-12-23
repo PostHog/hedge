@@ -100,6 +100,24 @@ test("--open lists the open top-level threads of every machine with the PRs thei
   });
 });
 
+test("--open distinguishes a task that needs the user from a normal wait and a finished task", async () => {
+  const monitor = { kind: "monitor", awaited: true };
+  const login = { kind: "command", awaited: true, needsUserAction: true };
+  const threads = [
+    shellThread("mcp:login", { pendingBackgroundTasks: [monitor, login] }),
+    shellThread("mcp:watch", { pendingBackgroundTasks: [monitor] }),
+    shellThread("mcp:done", { pendingBackgroundTasks: [] }),
+  ];
+  const t3 = await stub({ shell: { projects: [], threads } });
+  const { code, output } = await activity(t3, "--open", "--local");
+  expect(code).toBe(0);
+  expect(JSON.parse(output)[0].work).toMatchObject([
+    { id: "mcp:login", waiting: true },
+    { id: "mcp:watch", waiting: false },
+    { id: "mcp:done", waiting: false },
+  ]);
+});
+
 test("--since lists the top-level threads the user wrote in since then, with their messages from then on", async () => {
   const t3 = await stub(fixture());
   const { code, output } = await activity(t3, "--since", minutesAgo(150));

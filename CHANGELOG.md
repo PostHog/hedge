@@ -6,6 +6,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### T3 shows when a task needs you
+
+- When a sign-in needs you, agents with T3's action flag can mark the
+  running task **Needs you**. Finish signing in and the thread resumes.
+  On the local machine, Hedge shows the action in open activity and
+  skips the extra question reminder. Agents without the flag ask you to
+  reply when done.
+
 ### Codex can hear audio with GPT-6.3 Astra
 
 - The hub now pins CLIProxyAPI 8.1.24. The older 8.1.11 removed `audio` from

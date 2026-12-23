@@ -539,6 +539,7 @@ describe("the parked question sweep", () => {
     ["it asks the person nothing", watching("t-1"), [["assistant_message", "Merged. Nothing needs your decision.", 1]]],
     ["the person wrote after the question", watching("t-1"), [["assistant_message", asks, 1], ["user_message", "Why not both?", 2]]],
     ["a question tool request is pending", watching("t-1", { pendingRuntimeRequest: { id: "r-1" } }), [["assistant_message", asks, 1]]],
+    ["T3 shows Needs you", watching("t-1", { pendingBackgroundTasks: [{ kind: "command", awaited: true, needsUserAction: true }] }), [["assistant_message", "Waiting for your sign-in.", 1]]],
     ["the person snoozed it", watching("t-1", { snoozedUntil: iso(after(600)) }), [["assistant_message", asks, 1]]],
     ["its turn still runs", watching("t-1", { activeRunId: "run-1" }), [["assistant_message", asks, 1]]],
     ["it only waits on a background shell", watching("t-1", { pendingBackgroundTasks: [{ kind: "command" }] }), [["assistant_message", asks, 1]]],
@@ -552,6 +553,21 @@ describe("the parked question sweep", () => {
     at(1);
     expect(await check()).toBe(true);
     expect(t3.delivered).toEqual([]);
+  });
+
+  test("a delegated sign-in surfaces the watched owner until its mark clears", async () => {
+    const { t3, at, check } = await setup();
+    const task = { kind: "command", awaited: true, needsUserAction: true };
+    t3.shell.threads.push(watching("owner"), watching("child", {
+      lineage: { parentThreadId: "owner", relationshipToParent: "subagent" }, pendingBackgroundTasks: [task],
+    }));
+    t3.turnItems.owner = turn(["assistant_message", "Waiting for your sign-in.", 1]);
+    at(1);
+    expect(await check()).toBe(true);
+    expect(t3.delivered).toEqual([]);
+    task.needsUserAction = false;
+    expect(await check()).toBe(true);
+    expect(t3.delivered).toMatchObject([{ threadId: "owner" }]);
   });
 
   test("wakes the thread again later when it could not be told, and a dry run tells nobody and records nothing", async () => {
@@ -632,7 +648,8 @@ describe("the parked question sweep", () => {
     const { t3, at, check } = await setup();
     t3.link("env-devbox", "devbox-a");
     const parked = (id: string, status = "running") => ({ ...linkedThread(id, `Remote ${id}`, []), status });
-    t3.linked.push(parked("r-1"), parked("r-pending"), parked("r-busy"), parked("r-idle", "idle"));
+    t3.linked.push(parked("r-1"), parked("r-pending"), parked("r-busy"), parked("r-idle", "idle"), parked("r-action", "waiting"));
+    t3.linkedTails["r-action"] = { pendingRequestCount: 0, items: [tailItem("assistant_message", "Waiting for your sign-in.", 1)] };
     t3.linkedTails["r-1"] = { pendingRequestCount: 0, items: [tailItem("tool_call", "watch", 0), tailItem("assistant_message", asks, 1)] };
     t3.linkedTails["r-pending"] = { pendingRequestCount: 1, items: [tailItem("assistant_message", asks, 1)] };
     t3.linkedTails["r-busy"] = { pendingRequestCount: 0, items: [tailItem("assistant_message", asks, 1), tailItem("tool_call", "Which test failed?", 2)] };

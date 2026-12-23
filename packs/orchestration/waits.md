@@ -10,8 +10,8 @@ Read **Questions** in `~/.agents/guides/t3.md` before asking.
 
 ## Thread states
 
-- **Working**: a turn runs, or the thread waits on something that wakes it: a pull request watch, a child task, a thread wait, or a background command.
-- **My move**: a question card needs my answer, or the turn ended with no active wait. It is in my inbox.
+- **Working**: a turn runs, or the thread waits on something that wakes it without me, such as a pull request watch, a child task, a thread wait, or a background command.
+- **My move**: a card needs my answer, T3 shows **Needs you** for a task, or the turn ended with no active wait. It is in my inbox.
 - **Settled**: the thread owns no open pull request and asks nothing. It may wait on its own scheduled check.
 - **Snoozed**: hidden until a date. Snooze a thread only when I ask for it. A snooze hides the thread's pull requests and questions behind a timer.
 
@@ -34,7 +34,7 @@ If one PR needs me or no event can unblock it, follow **Waiting on me** even whe
   - T3 announces passed checks once per commit. A rerun at the same commit, such as after a description edit, passes in silence, and a new watch does not change that. Wait for that rerun as for **A command**, below.
 - **A child task**: its completion wakes you. Do not poll it.
 - **Another thread**: call `t3_thread_wait`. When it returns a finished run, act on it in the same turn. When it times out with `next`, end the turn. When it times out without `next`, read its status. While it runs, call it again. When it needs input, answer it or follow **Waiting on me**.
-- **A command**, such as a deploy or a CI run: wait in one call that blocks until it ends. When it outlasts the shell's foreground limit and your tools include `t3_background_wait`, run it in the background and pass its task id to `t3_background_wait`. Without that tool, as on Codex, keep the command in one shell session and wait on it in blocking calls that each end within the limit.
+- **A command** that needs me follows **Waiting on me**. For a deploy or CI run that can finish without me, wait in one call that blocks until it ends. When it outlasts the shell's foreground limit and your tools include `t3_background_wait`, run it in the background and pass its task id to `t3_background_wait`. Without that tool, as on Codex, keep the command in one shell session and wait on it in blocking calls that each end within the limit.
 
 ## Nothing to wake it
 
@@ -72,7 +72,7 @@ Each pull request you open for me, including each stack layer, has one **owning 
 With the `question-guard` workflow on, the `orchestration` pack checks the first three when a turn ends, and the last when you call the question tool. A turn-end check sends a turn back once; when you end the turn again, it ends. Threads whose title starts with a mark in `orchestration.proseTitles` skip the prose check, and so do most child threads. The checks are a safety net, not the rule: follow this guide whether or not a check fires.
 
 - **A decision in prose in a hidden thread.** When your last message asks me a decision in prose, and the thread stays out of my inbox after the turn because it is snoozed, waits on a task or a thread, or watches checks or an approval, Hedge sends the turn back. Ask with the question tool. When you cannot, because a skill asks in prose or I turned the card down, end the turn with your complete reply again: T3 shows only the last message.
-- **A background command left running.** When a Claude background shell that this turn started still runs and no `t3_background_wait` waits on it, Hedge sends the turn back. Pass it to `t3_background_wait`, or end the turn again when it is a server meant to outlive the turn.
+- **A background command left running.** When a Claude background shell that this turn started still runs and no `t3_background_wait` waits on it, Hedge sends the turn back. Follow **Waiting on an event** or **Waiting on me** for that command, or end the turn again when it is a server meant to outlive the turn.
 - **A wait that nothing wakes.** When your last line starts with ⏳ or 🔕 and the thread waits on nothing that wakes it: no pull request watch until it merges or whose checks still run, no running child task or background task, no thread wait, and no scheduled check bound to it, Hedge sends the turn back. Child threads skip this check. Give the wait something that wakes it, as **Waiting on an event** says, or end the turn on my move. Hedge also sends the turn back when that line waits on CI and T3 already announced the pass at this commit, because T3 stays silent about a rerun.
 - **A card in a prose thread.** Hedge denies the question tool in a thread whose title starts with a mark in `orchestration.proseTitles`.
 
