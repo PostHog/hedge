@@ -6,6 +6,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A merged PR keeps its proof receipt
+
+- `hedge proof receipt`, with or without `--body-only`, `--github` or
+  `--walkthrough`, exits 2 and writes nothing on a merged pull request until
+  `hedge proof gate --landed` passes at that commit. Before, a run on a machine
+  without the proof replaced the receipt with one that said no gate had run.
+- To read the proof, `hedge proof path` prints the directory of the evidence.
+
 ### T3 shows when a task needs you
 
 - When a sign-in needs you, agents with T3's action flag can mark the

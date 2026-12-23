@@ -155,6 +155,9 @@ test("a walkthrough never carries review evidence across a push", async () => {
   expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Original branch")).code).toBe(0);
   const next = await pr.commit("feature.txt", "second\n");
   pr.pullRequestState({ merged: true });
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  await reviewHead(pr);
+  expect((await pr.hedge("gate", "--landed")).code).toBe(0);
   expect((await pr.hedge("receipt", "--not-checked", "New branch")).code).toBe(0);
   const later = pr.artifacts().at(-1)!;
   expect(later.commit_oid).toBe(next);
@@ -212,6 +215,7 @@ test("a landed receipt never republishes an older writer's private review summar
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "at-review.json"), JSON.stringify("## At review\n\nPrivate reviewer details"));
   pr.pullRequestState({ merged: true });
+  expect((await pr.hedge("gate", "--landed")).code).toBe(0);
   expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
   expect(pr.artifacts()).toHaveLength(2);
   for (const { body } of pr.artifacts()) {
@@ -224,8 +228,61 @@ test("a merge between uploads keeps the already published review", async () => {
   const { pr } = await provedPr();
   pr.env.HEDGE_TEST_MERGE = "yes";
   expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Tablet")).code).toBe(1);
+  expect((await pr.hedge("gate", "--landed")).code).toBe(0);
   expect((await pr.hedge("receipt", "--not-checked", "Desktop")).code).toBe(0);
   expect(pr.artifacts().at(-1)!.body).toContain("Tablet");
+});
+
+const landedGateMissing = "is merged and no landed gate passed at";
+
+for (const form of [[], ["--github"], ["--walkthrough"], ["--body-only"]]) {
+  test(`a merged PR keeps its receipt when this machine has no proof of it: receipt ${form.join(" ")}`, async () => {
+    const { pr, head } = await provedPr();
+    expect((await pr.hedge("gate")).code).toBe(0);
+    expect((await pr.hedge("receipt", "--body-only")).code).toBe(0);
+    const reviewed = pr.githubBody();
+    const written = patches(pr);
+    const external = publisher(pr);
+    pr.pullRequestState({ merged: true });
+    rmSync(join(pr.home, ".local/state/hedge/proof/example"), { recursive: true });
+
+    const refused = await pr.hedge("receipt", ...form, "--repo", "example/product", "--pr", "42", "--commit", head);
+    expect(refused.code).toBe(2);
+    expect(refused.output).toContain(`example/product#42 ${landedGateMissing} ${short(head)}`);
+    expect(refused.output).toContain(`hedge proof path --repo example/product --pr 42 --commit ${head}`);
+    expect(pr.githubBody()).toBe(reviewed);
+    expect(patches(pr)).toBe(written);
+    expect(pr.artifacts()).toEqual([]);
+    expect(external.requests()).toEqual([]);
+  });
+}
+
+test("a merged PR keeps its receipt until a landed gate passes, then the receipt refreshes", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "show a greeting\n");
+  pr.pullRequestState({ body: template });
+  await pr.hedge("require", "--kinds", "post-deploy-watch");
+  await reviewHead(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect((await pr.hedge("receipt")).code).toBe(0);
+  const reviewed = pr.githubBody();
+  pr.pullRequestState({ merged: true });
+
+  const beforeGate = await pr.hedge("receipt", "--not-checked", "Tablet");
+  expect(beforeGate.code).toBe(2);
+  expect(beforeGate.output).toContain(landedGateMissing);
+  expect((await pr.hedge("gate", "--landed")).code).not.toBe(0);
+  const afterFailure = await pr.hedge("receipt");
+  expect(afterFailure.code).toBe(2);
+  expect(afterFailure.output).toContain(landedGateMissing);
+  expect(pr.githubBody()).toBe(reviewed);
+
+  writeFileSync(join(pr.repository, "watch.log"), "observed\n");
+  await pr.hedge("save", "--kind", "post-deploy-watch", "--ran", "Checked the rollout", "--result", "Greeting visible", "watch.log");
+  expect((await pr.hedge("gate", "--landed")).code).toBe(0);
+  expect((await pr.hedge("receipt")).code).toBe(0);
+  expect(block(pr.githubBody())).toContain("Greeting visible");
+  expect(block(pr.githubBody())).not.toContain("Tablet");
 });
 
 test("body-only mode keeps the receipt current when the preview is unavailable", async () => {
@@ -291,11 +348,9 @@ test("the GitHub walkthrough keeps the review beside observed post-merge proof, 
   expect(html.body).toContain("pending until the PR lands");
   expect(pr.githubBody()).toContain("[Walkthrough](https://github.com/example/product/pull/42/artifacts/5)");
   pr.pullRequestState({ merged: true });
-  expect((await pr.hedge("receipt", "--github")).code).toBe(0);
-  expect(pr.artifacts().at(-2)!.body).toContain("| post-deploy-watch | no evidence | missing |");
-  expect(pr.artifacts().at(-1)!.name).toBe("Walkthrough");
   writeFileSync(join(pr.repository, "watch.log"), "observed\n");
   await pr.hedge("save", "--kind", "post-deploy-watch", "--ran", "Checked the rollout", "--result", "Greeting visible", "watch.log");
+  expect((await pr.hedge("gate", "--landed")).code).toBe(0);
   expect((await pr.hedge("receipt", "--not-checked", "Tablet")).code).toBe(0);
   const [ledger, tour] = pr.artifacts().slice(-2);
   for (const report of [ledger, tour]) {

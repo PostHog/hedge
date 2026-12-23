@@ -463,17 +463,6 @@ test("a landed gate without GitHub's base commit names the landed gate to run ag
   expect((await pr.hedge("gate", "--landed")).output).toContain("then hedge proof gate --landed again");
 });
 
-test("a merged PR's receipt without a gate names the landed gate", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.ts", lines(10, "greet"));
-  pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical")}`, merged: true });
-  await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "Docs only");
-  expect((await pr.hedge("receipt")).code).toBe(0);
-
-  expect(block(pr.githubBody())).toContain("**End table:** no gate at HEAD yet. Run hedge proof gate --landed, then hedge proof receipt.");
-});
-
 test("a base commit from GitHub that is not a full SHA counts unknown, not from a local branch of that name", async () => {
   const pr = await checkout();
   await pr.commit("feature.ts", lines(3, "greet"));

@@ -195,7 +195,7 @@ async function sweepReceipt(path: string) {
   const summary = JSON.parse((await pr.hedge("gate", "--json")).output) as ProofSummary;
   const display = { lines: {}, screenshots: [] };
 
-  return { summary, gated: true, landed: false, display, notChecked: [], reviews: [], screenshots: [] };
+  return { summary, gated: true, display, notChecked: [], reviews: [], screenshots: [] };
 }
 
 test("both receipts list excluded hunks even when the line range reaches four digits", async () => {
