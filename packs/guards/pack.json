@@ -21,6 +21,13 @@
       "ask": "never"
     },
     {
+      "key": "guards.workflow-off-repos",
+      "question": "Which GitHub repositories follow their own workflow? List exact owner/name entries separated by commas. For a clone outside ~/dev/github.com/owner/name, use owner/name=~/path/to/clone.",
+      "type": "string",
+      "optional": true,
+      "ask": "never"
+    },
+    {
       "key": "guards.main-push-repos",
       "question": "Which GitHub repositories take pushes straight to main or master, as owner/name separated by commas?",
       "type": "string",

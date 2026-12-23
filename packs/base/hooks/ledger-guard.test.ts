@@ -31,10 +31,62 @@ function homeWithState() {
   return { home, state };
 }
 
-const blocksCommand = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, and the pack source inspections";
+const blocksCommand = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, the pack source inspections and the settings snapshot";
 const inspections = "~/.local/state/hedge/source-inspections";
 
 describe("the Base ledger guard on shell calls", () => {
+  test("only the profile resolver supplies settings to the snapshot writer", async () => {
+    const writer = "packs/base/commands/settings-snapshot.ts";
+    const settings = `HEDGE_SETTINGS='{"guards.workflow-off-repos":"example/project"}'`;
+    for (const command of [`${settings} bun ${writer}`, `env ${settings} bun run ${writer}`, "hedge set guards.workflow-off-repos=example/project"]) {
+      expect(await refusalOf(bash(command))).toBeDefined();
+    }
+    for (const command of ["hedge settings-snapshot", "hedge settings-snapshot --check", "hedge update", `cat ${writer}`, "hedge set another.option=yes"]) {
+      expect(await refusalOf(bash(command))).toBeUndefined();
+    }
+  });
+
+  test("agents cannot edit the settings snapshot that controls project workflow", async () => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(call("Write", { file_path: join(state, "settings.json") }), "claude", home)).toBeDefined();
+    expect(await refusalOf(bash("echo '{}' > ~/.local/state/hedge/settings.json"), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash('echo "{}" > "$XDG_STATE_HOME/hedge/settings.json"'), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash('state=$HOME/.local/state; echo "{}" > "$state/hedge/settings.json"'), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash('echo "{}" > "$state/app/settings.json"'), "codex", home)).toBeUndefined();
+    expect(await refusalOf(bash('cd "$XDG_STATE_HOME/hedge" && echo "{}" > settings.json'), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash('cd "$base/hedge" && echo ok > notes.txt'), "codex", home)).toBeUndefined();
+    expect(await refusalOf(bash("echo '{}' > ./settings.json", home), "codex", home)).toBeUndefined();
+  });
+
+  test("relative writes use the tool working directory for the snapshot check", async () => {
+    const { home, state } = homeWithState();
+    const write = (workdir: string) => refusalOf(call("exec_command", { cmd: "echo '{}' > settings.json", workdir }, home), "codex", home);
+    expect(await write(state)).toContain("settings snapshot");
+    expect(await write(".local/state/hedge")).toContain("settings snapshot");
+    expect(await write("project")).toBeUndefined();
+  });
+
+  test("directory writes protect the settings snapshot regardless of the writer", async () => {
+    const { home, state } = homeWithState();
+    mkdirSync(join(state, "logs"));
+    symlinkSync(state, join(home, "linked"));
+    for (const command of ["cp", "mv", "install", "ln", "rsync"]) {
+      expect(await refusalOf(bash(`${command} /tmp/settings.json ~/.local/state/hedge/logs/..`), "codex", home)).toBeDefined();
+      expect(await refusalOf(bash(`${command} /tmp/settings.json ~/linked`), "codex", home)).toBeDefined();
+      expect(await refusalOf(bash(`${command} /tmp/settings.json ~/project`), "codex", home)).toBeUndefined();
+    }
+    symlinkSync(state, join(home, "state"));
+    expect(await refusalOf(bash("cp -ftstate settings.json", home), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash("ls ~/linked"), "codex", home)).toBeUndefined();
+  });
+
+  test("the working directory stays protected when a writer names no destination", async () => {
+    const { home } = homeWithState();
+    for (const folder of ["decisions", "slack-started"]) {
+      expect(await refusalOf(bash(`cd "$XDG_STATE_HOME/hedge" && cd ${folder} && make`), "codex", home)).toContain(blocksCommand);
+    }
+  });
+
   test("only Hedge writes Slack launch records", async () => {
     const { home, state } = homeWithState();
     expect(await refusalOf(call("Write", { file_path: join(state, "slack-started/threads/a") }), "claude", home)).toBeDefined();

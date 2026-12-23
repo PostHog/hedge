@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { AvailableSource } from "../../../src/pack/types.ts";
-import { tempDirs } from "../../../src/testing/git.ts";
+import { git, isolateGit, tempDirs } from "../../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../../src/testing/packs.ts";
 import { dispatch } from "../../base/hooks/run.ts";
 import { asksForDecision } from "../lib/prose-question.ts";
@@ -443,6 +443,16 @@ describe("the wake guard", () => {
   const watching = (watch: object) => ({ pullRequests: [{ repository: "o/r", number: 140205, url: "https://github.com/o/r/pull/140205", snapshot: { state: "open" }, watch: { headSha: "abc", passed: true, failedChecks: [], awaitingApproval: [], checksPending: false, ...watch } }] });
   const queuedWatch = watching({});
   const watchTask = { kind: "monitor", taskId: "pull-request-watch:github.com/o/r#140205" };
+
+  test("only the selected checkout skips the end-of-turn check", async () => {
+    isolateGit();
+    const root = home("Robin", { "guards.workflow-off-repos": "example/project" });
+    const cwd = join(root, "dev/github.com/example/project");
+    git(root, "init", "-q", cwd);
+    git(cwd, "remote", "add", "origin", "https://github.com/example/project.git");
+    expect((await ends({}, waitLine, { cwd: root }, root))?.decision).toBe("block");
+    expect(await ends({}, waitLine, { cwd }, root)).toBeUndefined();
+  });
 
   test("sends back once a top-level thread that ends on a wait line with nothing that can wake it", async () => {
     const blocked = await ends({});

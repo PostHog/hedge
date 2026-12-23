@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { fold, keepOpenChoice, mergeCardChoice, overrideChoice, gateOverride, parseEvents, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, keepOpenChoice, latestHold, mergeCardChoice, overrideChoice, gateOverride, parseEvents, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { decisionLedger } from "../../pull-requests/lib/decision-store.ts";
 import { roundQuestion, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { NoMode, t3Threads, type Mode, type ReadThreads } from "../../pull-requests/lib/mode.ts";
@@ -277,6 +277,10 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const named = namedPr(gh, found, cwd, io);
     const reads = readsEnqueue(sent, raw);
     const unread = reads ? {} : { unreadOnly: true as const };
+    const repos = values(gh, "-R", "--repo");
+    const urlRepo = gh.operands.find(arg => !arg.startsWith("-"))?.match(prUrl)?.[1];
+    if (urlRepo) repos.push(urlRepo);
+    if (new Set(repos.map(repo => repo.toLowerCase().replace(/^github\.com\//, ""))).size > 1) return { targets: [], refusal: cliReason, ...unread };
     if (!named) return { targets: [], refusal: unnamedReason(reads ? "posts `/trunk merge`" : "posts a comment"), ...unread };
     return { targets: [{ ...named, via: `gh ${gh.group} comment${reads ? "" : unreadVia}` }], ...unread };
   }
@@ -448,8 +452,8 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
 }
 
-export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person: string, known?: LedgerEvent[]): Promise<string | undefined> {
-  const io = { ...gate, pull: once(gate.pull), fromSlack: async () => true };
+export async function consentRisk(targets: MergeTarget[], gate: GateIO, person: string, slack: boolean, known?: LedgerEvent[]): Promise<string | undefined> {
+  const io = { ...gate, pull: once(gate.pull), fromSlack: async () => slack };
   const events = known ?? await io.ledger();
   const decisions = fold(events);
   for (const target of targets) {
@@ -461,18 +465,19 @@ export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person
     const layers = target.direct ? [target] : (await layersOf(target, io)).reverse();
     for (const layer of layers) {
       const current = await io.pull(layer.repository, layer.pr);
-      const refusal = await directRisk({ ...target, pr: layer.pr }, current!, io, events, decisions, person);
+      const refusal = await directRisk({ ...target, pr: layer.pr }, current!, io, events, decisions, person, !slack);
       if (refusal) return refusal;
     }
   }
 }
 
-async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
+async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string, holdsOnly = false): Promise<string | undefined> {
   const layer = { repository: target.repository, pr: target.pr, head: pull.head, base: pull.base };
   const ref = `${target.repository}#${target.pr}`;
   const record = `\`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${pull.head}: merge card'\``;
   const card = `If ${person} already answered the merge card for ${ref} at ${pull.head} in this thread, record that answer with ${record} and merge again; never ask them twice. Otherwise ask them on a merge card with the question "${mergePrompt(layer, pull.head)}", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, with ${record}.`;
   if (target.direct?.head !== undefined && target.direct.head !== pull.head) return `Hedge blocked this merge: the merge names the head ${target.direct.head}, but ${ref} is at ${pull.head} on GitHub, the head the merge gate checked. Check that head, then name it.`;
+  if (holdsOnly && !latestHold(decisions, layer)) return undefined;
   if (!io.thread) return `Hedge blocked this merge: T3CODE_THREAD_ID is not set, so the merge gate cannot tell which thread merges, or which grant or merge card counts. Merge from a T3 thread, or ask ${person} to merge.`;
   const need = await directNeed(layer, pull, io, events, decisions);
   if (!need.card) return undefined;
@@ -534,7 +539,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     if (!missing.length && !held.length) {
       const queued = [...intent.targets, ...intent.exempt ?? []].filter((target) => !target.direct);
       if (queued.length && await io.fromSlack?.()) {
-        const refusal = await slackCardRisk(queued, io, person, events);
+        const refusal = await consentRisk(queued, io, person, true, events);
         if (refusal) return refusal;
       }
     }
@@ -567,7 +572,7 @@ const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 
 const cardTemplate = `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?`;
 const choicesText = `two single-select options, "${mergeCardChoice}" and "${keepOpenChoice}"`;
 
-async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
+async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: string, off?: string): Promise<CardCheck> {
   const ref = onePr(ask.question);
   if (!ref) return { refusal: `Hedge blocked this merge card: its question ${namedPrs(ask.question).length ? "names more than one PR" : "names no PR"}, and a merge card names exactly one, as owner/repo#n, a Markdown link or its URL. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the question. A merge card asks \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
   const pull = await io.pull(ref.repository, ref.pr);
@@ -575,7 +580,9 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
   const events = await io.ledger();
   const decisions = fold(events);
-  const layered = await cardLayers(ref, io, events, decisions, (repository) => isExempt(repository, exempt));
+  const layered = ref.repository.toLowerCase() === off
+    ? { top: { ...ref, head: pull.head, base: pull.base }, gaps: [], lower: [], ungated: [] }
+    : await cardLayers(ref, io, events, decisions, (repository) => isExempt(repository, exempt));
   const { top, gaps, lower } = layered;
   const ungated = layered.ungated.map((layer) => `\`${gateCommand(layer)}\``);
   const name = `${top.repository}#${top.pr}`;
@@ -643,7 +650,7 @@ export async function roundCardRisk(asks: CardAsk[], io: GateIO, person: string,
 
 export const cardDeadline = () => after(8_000);
 
-export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = cardDeadline()): Promise<CardCheck> {
+export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = cardDeadline(), off?: string): Promise<CardCheck> {
   let events: Promise<LedgerEvent[]> | undefined;
   const io = { ...given, pull: once(given.pull), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];
@@ -651,7 +658,7 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   const cards = asks.filter(isCardAsk);
   const check = async (ask: CardAsk) => {
     try {
-      const found = await checkCard(ask, io, exempt, person);
+      const found = await checkCard(ask, io, exempt, person, off);
       if (found.refusal) refusals.push(found.refusal);
       if (found.unchecked) unchecked.push(found.unchecked);
     } catch { unchecked.push("a read of the hub, GitHub or T3 failed"); }

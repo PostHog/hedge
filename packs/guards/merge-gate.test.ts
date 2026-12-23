@@ -45,6 +45,12 @@ const mcp = (tool: string, input: Record<string, unknown>) => mergeIntent({ tool
 const target = (repository: string, pr: number) => expect.objectContaining({ repository, pr });
 
 describe("which calls enqueue or merge", () => {
+  test("a comment with an unread body may repeat its repository but must not name another", () => {
+    const comment = 'gh issue comment https://github.com/example/product/issues/7 --body-file "$F"';
+    expect(bash(comment + " --repo Example/Product")).toEqual({ targets: [target("example/product", 7)], unreadOnly: true });
+    expect(bash(comment + " --repo example/other")).toEqual({ targets: [], refusal: cliReason, unreadOnly: true });
+  });
+
   test("a gate run in the same call as a merge or an enqueue is refused, so a pipe cannot hide its failure", () => {
     for (const command of [
       `hedge proof gate --repo example/product --pr 9 | grep -q pass && ${merging(9, "example/product")}`,

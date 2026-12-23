@@ -2,6 +2,8 @@
 
 A repository's own governance comes first. Guides in `~/.agents/guides/` bind like this file. Where two rules differ on a secret, private data, publishing or a destructive action, the stricter one wins. Elsewhere the section named after me wins, here and inside a guide, then the more specific rule.
 
+When Hedge's hook says “Project workflow off” this turn, use that repository's own workflow. Skip global build, worth, mode, PR, review, proof and turn-end rules only there. Keep the limits below. PR holds and Slack approval apply to merges and enqueues. Direct pushes need no PR. Never change guard settings. Each child checks its own repository.
+
 ## Limits
 
 - Ask me before a destructive action I did not request, even with full access: deleting data, force-pushing a shared branch, changing production.

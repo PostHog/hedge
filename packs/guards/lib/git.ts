@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { withDirectories } from "./directories.ts";
 import { shortCluster } from "./kill.ts";
 import { type Command, commandsIn } from "../../base/lib/shell-words.ts";
+import { workflowOff } from "../../base/lib/project-workflow.ts";
 
 export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number; symref: (ref: string) => string | undefined };
 export type ReadRepo = (dir: string, selectors: string[]) => Repo | undefined;
@@ -21,7 +22,7 @@ const hooksReason = (person: string) => "Hedge blocked this command: it skips th
 const mainReason = (target: string, slug: string, upstream: boolean, person: string) => `Hedge blocked this command: it pushes to \`${target}\` of ${slug}`
   + (upstream ? `, because the branch tracks \`${target}\` and push.default is upstream,` : "")
   + " and that repository takes changes through pull requests. Push to your own branch: `git push -u origin HEAD:refs/heads/<branch>`. "
-  + `If this repository takes pushes to ${target}, stop and ask ${person} to add ${slug} to guards.main-push-repos.`;
+  + `If the repository's existing AGENTS.md already tells agents to push directly to ${target}, or it takes such pushes, stop and ask ${person} to add ${slug} to guards.main-push-repos. Do not edit AGENTS.md to pass this check.`;
 
 const forceReason = (person: string) => "Hedge blocked this command: it force-pushes without a lease, which can drop commits someone else pushed. "
   + "Use `git push --force-with-lease=<branch>:<expected sha> origin <branch>`, without a `+` on the refspec. "
@@ -532,7 +533,7 @@ const forcesWithoutLease = (push: Push, repo: Repo, remote: string | undefined) 
 
 /** Refuses Git calls that skip hooks, pushes to main or master of a GitHub repository that takes pull requests, force pushes
  * without a lease, and leased force pushes of more than five branches at once. A dry run passes. */
-export function gitRisk(command: string, cwd: string, person: string, mainPushRepos: ReadonlySet<string>, read: ReadRepo = readRepo): string | undefined {
+export function gitRisk(command: string, cwd: string, person: string, mainPushRepos: ReadonlySet<string>, off?: string, read: ReadRepo = readRepo): string | undefined {
   const repos = new Map<string, Repo | undefined>();
   const repoAt = (dir: string | undefined, selectors: string[]) => {
     if (dir === undefined) return undefined;
@@ -578,13 +579,13 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
     const guarded = slugs.find((slug) => !mainPushRepos.has(slug.toLowerCase()));
     if (!guarded || agentsPushToMain(repo.agents)) continue;
     const main = landing.find((target) => mainBranches.has(target.name));
-    if (main) return mainReason(main.name, guarded, main.upstream, person);
+    if (main && (push.lease || guarded.toLowerCase() !== off)) return mainReason(main.name, guarded, main.upstream, person);
   }
   return forced > largestForcePush ? burstReason(forced, person) : undefined;
 }
 
 export type Landing = { branch: string; source: string };
-export type Pushed = { repositories: string[]; unplaced: boolean; destinations: string[]; landing: Landing[]; dir: string; selectors: string[]; env: ReadonlyMap<string, string>; prefixed: ReadonlySet<string> };
+export type Pushed = { remote?: string; repositories: string[]; unplaced: boolean; destinations: string[]; landing: Landing[]; dir: string; selectors: string[]; env: ReadonlyMap<string, string>; prefixed: ReadonlySet<string> };
 
 function expandTags(specs: string[]) {
   const kept: string[] = [];
@@ -644,9 +645,23 @@ export function pushesIn(command: string, cwd: string): Pushed[] {
     const landing = updatedBranches(push, repo, remote.name);
     const assigned = call.rawPrefix.map((word) => word.match(/^([A-Za-z_]\w*)=/)?.[1]);
     const prefixed = new Set(assigned.every((name) => name !== undefined) ? assigned : []);
-    pushes.push({ ...pushedRepositories(remote.urls), destinations: landing.map(({ branch }) => branch), landing, dir, selectors, env: call.env, prefixed });
+    pushes.push({ remote: remote.name, ...pushedRepositories(remote.urls), destinations: landing.map(({ branch }) => branch), landing, dir, selectors, env: call.env, prefixed });
   }
   return pushes;
+}
+
+const plainWord = "[\\w@%+./][\\w@%+=:,./-]*";
+const plainFlag = "-[uqv]|--(?:set-upstream|quiet|verbose|progress|porcelain|atomic|tags|follow-tags|force-with-lease(?:=[\\w./:-]+)?)";
+const plainPush = new RegExp(`^\\s*git(?: +-C +(${plainWord}))? +push(?: +(?:${plainFlag}|${plainWord}))*(?: +2>&1)?\\s*$`);
+
+export function workflowOffPush(command: string, cwd: string, home: string): string | undefined {
+  const match = plainPush.exec(command);
+  // Git follows symlinks before "..", whereas gitCall normalizes the path first.
+  if (!match || match[1]?.split("/").includes("..")) return undefined;
+  const [push] = pushesIn(command, cwd);
+  if (!push || push.remote !== "origin" || push.unplaced || push.repositories.length !== 1) return;
+  const slug = workflowOff(home, push.dir);
+  return slug === push.repositories[0].toLowerCase() ? slug : undefined;
 }
 
 export const repoList = (value: unknown) => new Set(typeof value === "string" ? value.split(/[\s,]+/).map((repo) => repo.trim().toLowerCase()).filter(Boolean) : []);

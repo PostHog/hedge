@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { workflowOff } from "../lib/project-workflow.ts";
 import type { Hook, HookResult } from "../lib/hook.ts";
 import { redactSecrets } from "./secret-guard.ts";
 
@@ -12,21 +13,35 @@ type Decision = { decision?: string; reason?: string; hookSpecificOutput?: Speci
 
 const strictness = ["allow", "ask", "deny"];
 
+function projectFor(input: string) {
+  try {
+    const { cwd } = JSON.parse(input);
+    return typeof cwd === "string" ? workflowOff(process.env.HOME ?? homedir(), cwd) : undefined;
+  } catch {
+    return;
+  }
+}
+
 export async function dispatch(dir: string, provider: string, input: string, run: RunHook = runInProcessWithin(engineRoot)): Promise<HookResult> {
   const results: Array<HookResult & { name: string; json?: Decision }> = [];
+  const event = basename(dir);
+  const context = event === "SessionStart" || event === "UserPromptSubmit";
+  const project = context ? projectFor(input) : undefined;
   for (const name of listHooks(dir)) {
     const result = await run(join(dir, name), provider, input);
     results.push({ ...result, name, json: result.code === 0 ? parseDecision(result.stdout) : undefined });
   }
   const problems = results.filter((result) => result.code !== 0 && result.code !== 2).map((result) => `hedge hook ${result.name}: ${result.stderr.trim() || `exit ${result.code}`}\n`).join("");
   const blockJson = results.find((result) => result.json?.decision === "block")?.json;
-  const protect = mergeSpecific(provider, results.flatMap((result) => (result.json?.hookSpecificOutput ? [result.json.hookSpecificOutput] : [])));
+  const outputs = results.flatMap((result) => (result.json?.hookSpecificOutput ? [result.json.hookSpecificOutput] : []));
+  if (project) outputs.push({ hookEventName: event, additionalContext: "Project workflow off for " + project + " this turn. Run each push to origin or merge on its own. Mixed commands keep normal checks." });
+  const protect = mergeSpecific(provider, outputs);
   const blocked = results.find((result) => result.code === 2);
   const answer = (decision: Decision): HookResult => ({ code: 0, stdout: `${JSON.stringify(decision)}\n`, stderr: problems });
   if (blockJson) return answer({ ...blockJson, hookSpecificOutput: denying(protect, blockJson.reason ?? "") });
   if (blocked && protect) return answer({ decision: "block", reason: blocked.stderr.trim(), hookSpecificOutput: denying(protect, blocked.stderr.trim()) });
   if (blocked) return { code: 2, stdout: "", stderr: problems + blocked.stderr };
-  if (protect) return answer({ ...results.find((result) => result.json?.hookSpecificOutput)!.json, hookSpecificOutput: protect });
+  if (protect) return answer({ ...results.find((result) => result.json?.hookSpecificOutput)?.json, hookSpecificOutput: protect });
   const first = results.find((result) => result.code === 0 && result.stdout.trim());
   return { code: first || !problems ? 0 : 1, stdout: first?.stdout ?? "", stderr: problems };
 }
