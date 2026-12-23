@@ -24,11 +24,11 @@ export function readTimeline(ref: PrRef, pull: PullRequest, run: Run): Timeline 
 
 const minutes = (from: string, to: string) => `${Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60_000))} min`;
 
-function timesText({ opened, ready, draft }: Timeline, now?: Date) {
+function timesText({ opened, ready, draft }: Timeline, now: Date) {
   if (!opened) return "minutes not known";
   if (draft) return "still a draft";
   if (!ready) return "ready time not known";
-  return [`${minutes(opened, ready)} opened to ready`, ...now ? [`${minutes(ready, now.toISOString())} ready to card`] : []].join(", ");
+  return `${minutes(opened, ready)} opened to ready, ${minutes(ready, now.toISOString())} ready to card`;
 }
 
 function gradeText(body: string) {
@@ -56,12 +56,10 @@ export function mergeCardLine({ ref, summary, body, timeline, held = [] }: CardI
   ].join(" · ")}`;
 }
 
-export function mergeCardBlock({ summary, body, timeline }: Omit<CardInput, "ref">) {
-  const gaps = summaryGaps(summary).map(({ kind, gap }) => `${kind} (${acceptor(gap)})`);
-  const issues = listedIssues(body).length;
+export function mergeCardBlock({ summary, body }: Pick<CardInput, "summary" | "body">) {
+  const gaps = summaryGaps(summary).map(({ kind }) => kind);
   return `**Merge card:** ${[
-    gradeText(body), levelText(summary, timeline, summary.gatedAt), `gaps: ${gaps.join(", ") || "none"}`,
-    issues ? `${issues} known issue${issues === 1 ? "" : "s"}` : "no known issues",
-    timesText(timeline),
+    gradeText(body), `Review level ${summary.reviewLevel ?? "n/a"}`, `gaps: ${gaps.join(", ") || "none"}`,
+    listedIssues(body).length ? "known issues listed" : "no known issues",
   ].join(" · ")}`;
 }

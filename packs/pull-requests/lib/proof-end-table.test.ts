@@ -12,7 +12,7 @@ const lines = (count: number, word: string) => Array.from({ length: count }, (_,
 const block = (body: string) => /<!-- hedge-proof-receipt[\s\S]*?<!-- \/hedge-proof-receipt -->/.exec(body)?.[0] ?? "";
 function tableIn(text: string) {
   const lines = text.split("\n");
-  const start = lines.findIndex((line) => line.startsWith("| PR | Review rounds"));
+  const start = lines.findIndex((line) => line.startsWith("| PR | Review rounds") || line.startsWith("| Gate | Skipped proofs"));
   if (start < 0) return [];
   const end = lines.findIndex((line, index) => index > start && !line.startsWith("|"));
   return [lines[start]!, ...lines.slice(start + 2, end < 0 ? undefined : end)];
@@ -67,7 +67,7 @@ const agentAccepts = (pr: Checkout, kind: string) => pr.decide("record", "--mark
 
 const decisionId = (pr: Checkout) => pr.decide("list", "--pr", "example/product#42").then(({ output }) => /\[(d-[0-9a-f]+)\]/.exec(output)![1]!);
 
-test("the receipt and the end-of-run report show one table: the review rounds, production lines at the first review and at HEAD, and each skipped proof with who accepted it, while a sanity pass and a bloat verdict of an older engine change nothing", async () => {
+test("only the private report shows review rounds, line counts and the gap decision ID", async () => {
   const pr = await grownPr();
   const id = await decisionId(pr);
   await pr.hedge("gate");
@@ -81,7 +81,8 @@ test("the receipt and the end-of-run report show one table: the review rounds, p
     `| example/product#42 | 2 rounds | 10 → 25 (×2.5); tests 0 → 4; docs 0 → 2 | ui-walk: The greeting has no page (🤖 agent ${id}) |`,
   ];
   expect((await pr.hedge("receipt")).code).toBe(0);
-  expect(tableIn(block(pr.githubBody()))).toEqual(table);
+  expect(tableIn(block(pr.githubBody()))[1]).toEndWith("| ui-walk: The greeting has no page (accepted by an agent) |");
+  expect(block(pr.githubBody())).not.toMatch(/Production lines|\d+ rounds|→|×|d-[0-9a-f]{8}/);
   expect(tableIn((await pr.decide("report", "--pr", "example/product#42")).output)).toEqual(table);
 });
 
@@ -99,7 +100,7 @@ test("a sanity pass and a bloat verdict an older engine stored before the update
   const receipt = await pr.hedge("receipt");
   expect(receipt.code).toBe(0);
   expect(receipt.output).toContain("receipt written");
-  expect(tableIn(block(pr.githubBody()))).toEqual(["| PR | Review rounds | Production lines | Skipped proofs |", "| example/product#42 | 1 round | 1 → 1 (×1.0) | none |"]);
+  expect(tableIn(block(pr.githubBody()))).toEqual(["| Gate | Skipped proofs |", "| passed | none |"]);
 });
 
 test("a final read counts apart from the rounds, and the final lines are the lines at HEAD", async () => {
@@ -269,7 +270,7 @@ test("a reason with a carriage return or an escaped pipe stays in its cell", asy
   expect(reported).toContain("| ui-walk: No page yet a\\\\\\|b (🤖 agent ");
   pr.pullRequestState({ body: `## Testing\n\nThe greeting.\n\n${graded("non-critical")}` });
   expect((await pr.hedge("receipt")).code).toBe(0);
-  expect(tableIn(block(pr.githubBody()))[1]).toBe(reported);
+  expect(tableIn(block(pr.githubBody()))[1]).toContain("| ui-walk: No page yet a\\\\\\|b (accepted by an agent) |");
 });
 
 test("a rename counts its deleted lines on the old path and its added lines on the new one", async () => {
@@ -312,9 +313,9 @@ test("the receipt keeps the escapes its guard adds to a reason, so emphasis and 
   expect((await pr.hedge("receipt")).code).toBe(0);
 
   const cells = rendered(tableIn(block(pr.githubBody()))[1]!);
-  expect(cells[3]).toStartWith("ui-walk: Walk it *later* with [the plan](https://plan.example) (🤖 agent ");
-  expect(cells[3]).not.toContain("<a ");
-  expect(cells[3]).not.toContain("<em>");
+  expect(cells[1]).toBe("ui-walk: Walk it *later* with [the plan](https://plan.example) (accepted by an agent)");
+  expect(cells[1]).not.toContain("<a ");
+  expect(cells[1]).not.toContain("<em>");
 });
 
 test("the receipt guard reads a reason the way the table prints it, so a line break cannot split a figure past it", async () => {

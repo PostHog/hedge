@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PullRequest, Run } from "./pr-ci.ts";
 import { readJson, writeJson, type ProofIdentity, type ProofSummary } from "./proof.ts";
-import { at, guardField, type ReceiptReview } from "./proof-receipt.ts";
+import { at, type ReceiptInput } from "./proof-receipt.ts";
 import { renderWalkthrough } from "./proof-walkthrough.ts";
 
 type ArtifactDocument = { name: string; type: "generic" | "embedded_html"; body: string };
@@ -54,26 +54,25 @@ function publishTo(head: ProofIdentity, run: Run) {
 
 type Report = {
   head: ProofIdentity; pull: PullRequest; section: string; summary: ProofSummary; gated: boolean;
-  reviews: ReceiptReview[]; walkthrough: boolean; directory: string;
+  reviews: ReceiptInput["reviews"]; walkthrough: boolean; directory: string;
 };
 
 export async function publishLedger(report: Report, context: Context, check: () => void) {
   const { head, pull, section, summary, gated, reviews, walkthrough, directory } = report;
   const repo = `https://github.com/${head.repository}`;
-  const rounds = reviews.map(({ label, commit, counts, findings }) => {
-    const known = findings.filter(item => item.answer?.verdict === "known").length;
+  const reviewed = [...new Set(reviews.map(review => review.commit))].map(commit => {
     const since = commit === head.commit ? "" : ` · [Changes since](${repo}/compare/${commit}...${head.commit})`;
-    return `- ${guardField("review label", label)} at [${at(commit)}](${repo}/commit/${commit}) · ${counts.fixed} fixed · ${counts.rejected} rejected · ${known} known · ${counts.unknown - known} other${since}`;
+    return `- [${at(commit)}](${repo}/commit/${commit})${since}`;
   });
   const landed = pull.state === "merged";
-  const snapshot = join(directory, head.commit, "at-review.json");
+  const snapshot = join(directory, head.commit, "public-at-review.json");
   const review = landed ? await readJson<string | undefined>(snapshot, undefined) : undefined;
   const gate = !gated ? "No current gate" : summary.code === 0 ? "Gate passed" : "Gate held";
   const phase = landed ? `After merge${pull.mergedAt ? " · " + pull.mergedAt.replace("T", " ").replace("Z", " UTC") : ""}` : "At review";
   const watch = summary.kinds.find(kind => kind.kind === "post-deploy-watch");
   const status = [gate, `judge ${summary.judge.state}`, `post-deploy watch ${watch?.state ?? "not requested"}`].join(" · ");
-  const current = [`## ${phase}`, status, section, "### Review rounds", rounds.join("\n") || "No finished review."].join("\n\n");
-  const prior = review ?? "## At review\n\nNo pre-merge receipt was saved here for this commit.";
+  const current = [`## ${phase}`, status, section, "### Reviewed commits", reviewed.join("\n") || "No finished review."].join("\n\n");
+  const prior = review ?? "## At review\n\nNo pre-merge receipt is available for this commit.";
   const body = [`# Proof ledger · ${head.repository}#${head.pr}`, head.commit, current, ...landed ? [prior] : []].join("\n\n");
   const docs: ArtifactDocument[] = [{ name: "Proof ledger", type: "generic", body }];
   if (walkthrough) docs.push({ name: "Walkthrough", type: "embedded_html", body: renderWalkthrough(pull, head, current, landed ? prior : undefined) });

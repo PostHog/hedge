@@ -348,7 +348,7 @@ test("a merge of the base without a conflict, with an edit made before its commi
   await expect(pr.hedge("review", "--scope", "final", "--base", merged)).rejects.toThrow("The review budget of 2 reads at review level low is spent");
 });
 
-test("the merge card and the receipt carry the review level, the reads and the minutes since the PR opened", async () => {
+test("the public receipt shows the review level and keeps the read count and elapsed time in the CLI", async () => {
   const { pr } = await pullRequestAt(graded("non-critical", "low"));
   fakeModel(pr, "REVIEWER", clean);
   pr.env.HEDGE_PROOF_REVIEWER_MODEL = "gpt-6.1-sol";
@@ -359,7 +359,8 @@ test("the merge card and the receipt carry the review level, the reads and the m
   pr.timeline("2026-10-25T11:30:00Z", ["2026-10-25T11:45:00Z"]);
   const receipt = await pr.hedge("receipt");
   expect(receipt.output).toContain("Review level low · reads 1 · 30 min");
-  expect(pr.githubBody()).toContain("Review level low · reads 1 · 30 min");
+  expect(pr.githubBody()).toContain("Review level low");
+  expect(pr.githubBody()).not.toMatch(/reads \d|\d+ min/);
 });
 
 test("a pin held only by a final read the CLI dropped still holds the level", async () => {

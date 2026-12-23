@@ -423,7 +423,7 @@ test("sandbox unavailable for a large closing patch leaves the attempt free", as
   }
 });
 
-test("a dated first closing reviewer can appear on the receipt", async () => {
+test("a dated closing reviewer leaves both reviewer names out of the public receipt", async () => {
   const { pr, reviewer, next } = await spentOnBlocker("auto");
   await respond(pr, "final-1", "fixed: greet by name");
   pr.env.HEDGE_MODELS = pr.env.HEDGE_MODELS!.replace('"review-model"', '"review-model-20250929"');
@@ -431,7 +431,10 @@ test("a dated first closing reviewer can appear on the receipt", async () => {
   expect((await pr.hedge(...next)).code).toBe(0);
   const receipt = await pr.hedge("receipt");
   expect(receipt.code, receipt.output).toBe(0);
-  expect(pr.githubBody()).toContain("review-model-20250929, review-codex-model");
+  const body = pr.githubBody();
+  expect(body).toContain("| Review | code review | covered |");
+  expect(body).not.toContain("review-model");
+  expect(body).not.toContain("review-codex-model");
 });
 
 test("a bot finding cannot open a closing read over an unanswered major", async () => {

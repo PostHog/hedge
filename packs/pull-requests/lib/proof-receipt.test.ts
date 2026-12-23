@@ -174,7 +174,10 @@ test("a partial upload retries only the walkthrough", async () => {
   expect((await pr.hedge("receipt")).code).toBe(0);
   expect(pr.artifacts().map(doc => doc.name)).toEqual(["Proof ledger", "Walkthrough"]);
   expect(pr.artifacts()[1]!.body).toContain(`href="https://github.com/example/product/commit/${head}"`);
-  expect(pr.artifacts()[1]!.body).not.toContain("48,213");
+  for (const { body } of pr.artifacts()) {
+    expect(body).not.toMatch(/48,213|gpt-|round \d|\d+ (fixed|rejected|known|other)/);
+    expect(body).toContain("Reviewed commits");
+  }
   expect((await pr.hedge("gate", "--json")).output).toContain("https://github.com/example/product/pull/42/artifacts/4");
 });
 
@@ -201,6 +204,20 @@ test("a ledger changed during walkthrough publication leaves the PR untouched", 
   pr.env.HEDGE_TEST_EDIT = "yes";
   expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(1);
   expect(pr.githubBody()).toBe(template);
+});
+
+test("a landed receipt never republishes an older writer's private review summary", async () => {
+  const { pr, head } = await provedPr();
+  const directory = join(pr.pullRequest, "display", head);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "at-review.json"), JSON.stringify("## At review\n\nPrivate reviewer details"));
+  pr.pullRequestState({ merged: true });
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
+  expect(pr.artifacts()).toHaveLength(2);
+  for (const { body } of pr.artifacts()) {
+    expect(body).toContain("No pre-merge receipt");
+    expect(body).not.toContain("Private reviewer details");
+  }
 });
 
 test("a merge between uploads keeps the already published review", async () => {
@@ -339,7 +356,7 @@ test("the body section shows each owed proof, the review and the judge in the te
   const section = block(body);
   expect(body.replace(section, "")).toBe(template.replace("- [x] I ticked this box\n\n", "- [x] I ticked this box\n\n\n\n"));
   expect(section.split("\n").slice(1, -1)).toEqual([
-    expect.stringMatching(/^\*\*Merge card:\*\* medium, two-way door · Review level medium · reads 1 · n\/a · gaps: cross-version \(👤 the user d-[0-9a-f]+\) · no known issues · minutes not known$/),
+    "**Merge card:** medium, two-way door · Review level medium · gaps: cross-version · no known issues",
     "",
     "| Proof | What ran | Result | Commit |",
     "| --- | --- | --- | --- |",
@@ -347,12 +364,12 @@ test("the body section shows each owed proof, the review and the judge in the te
     `| ui-walk | Walked the sender settings page | The new sender shows after a reload | \`${short(head)}\` (reused from \`${short(older)}\`) |`,
     `| prod-shape | Read the stored senders on one region | measured on production; details in the receipt | \`${short(head)}\` |`,
     "| cross-version | not run | gap, accepted | |",
-    `| Review | 1-lens panel (gpt-6.1-sol), round 1 | 0 findings: 0 fixed, 0 rejected, 0 other | \`${short(head)}\` |`,
+    `| Review | code review | covered | \`${short(head)}\` |`,
     `| Proof judge | an independent model reads the evidence against the diff | ✅ passed at \`${short(head)}\` | |`,
     "",
-    "| PR | Review rounds | Production lines | Skipped proofs |",
-    "| --- | --- | --- | --- |",
-    expect.stringMatching(/^\| example\/product#42 \| 1 round \| 1 → 1 \(×1\.0\) \| cross-version: The old client is retired \(👤 the user d-[0-9a-f]+\) \|$/),
+    "| Gate | Skipped proofs |",
+    "| --- | --- |",
+    "| passed | cross-version: The old client is retired (accepted by the user) |",
     "",
     "**Not checked:** Safari; the mobile layout",
   ]);
@@ -538,13 +555,16 @@ test("a field shows in the body as written, so markup and the body's link defini
   expect(shown).toContain("Saw &lt;b&gt;it&lt;/b&gt; &amp; **this** in a*b");
 });
 
-test("a dated model id of a reviewer passes the guard", async () => {
-  const { pr } = await provedPr(reviewFixed);
+test("body-only keeps the reviewed commits and omits panel and single reviewer details", async () => {
+  const { pr, head } = await provedPr(reviewFixed);
   inMode(pr, "auto");
-  await pr.commit("feature.txt", "greet new members by first name\n");
+  const next = await pr.commit("feature.txt", "greet new members by first name\n");
   await reviewAgain(pr, 2, "claude-sonnet-4-5-20250929");
-  expect((await pr.hedge("receipt")).code).toBe(0);
-  expect(block(pr.githubBody())).toContain("1-lens panel (gpt-6.1-sol, claude-sonnet-4-5-20250929)");
+  expect((await pr.hedge("receipt", "--body-only")).code).toBe(0);
+  const section = block(pr.githubBody());
+  expect(section).not.toMatch(/gpt-|claude-|lens|findings|fixed|rejected|round \d/);
+  expect(section).toContain(`| Review | code review | covered | \`${short(head)}\` to \`${short(next)}\` |`);
+  expect((await pr.hedge("receipt")).output).toContain("receipt current");
 });
 
 test("a fenced code line never starts or ends the testing section, and a tab after the hashes makes a heading", async () => {
@@ -573,6 +593,7 @@ test("a judge that passed shows that the gate fails now when CI turns red after 
   pr.ci([{ name: "test", bucket: "fail" }]);
   expect((await pr.hedge("receipt")).code).toBe(0);
   expect(block(pr.githubBody())).toContain(`| Proof judge | an independent model reads the evidence against the diff | ✅ passed at \`${short(head)}\`, but the gate fails now | |`);
+  expect(block(pr.githubBody())).toContain("| held | cross-version: The old client is retired (accepted by the user) |");
 });
 
 test("a check that a person passes after a passing gate leaves the gate passing on the receipt", async () => {

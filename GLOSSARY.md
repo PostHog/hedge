@@ -196,7 +196,7 @@ The Markdown that `hedge decision report` prints when a lane ends: what is still
 _Avoid_: Summary, wrap-up
 
 **End table**:
-One row per pull request: its review rounds and final reads, its production lines at the first reviewed commit and at HEAD with the growth between them, and each skipped proof with its reason and who accepted it. The proof receipt in the pull request and the end-of-run report print the same table. The gate measures the lines at HEAD, so the table holds a pull request only once a gate ran at its HEAD.
+One row per pull request: its review rounds and final reads, its production lines at the first reviewed commit and at HEAD with the growth between them, and each skipped proof with its reason and who accepted it. The end-of-run report prints this table. The public receipt shows the gate result and skipped proofs without counts or decision IDs. The gate measures the lines at HEAD, so the table holds a pull request only once a gate ran at its HEAD.
 _Avoid_: Summary table, scorecard
 
 **Production lines**:
