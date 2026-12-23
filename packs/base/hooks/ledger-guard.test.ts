@@ -589,6 +589,49 @@ describe("the Base ledger guard on shell calls", () => {
   });
 
   test.each([
+    "for n in 1 2 3; do (cd wt-$n && ls); done",
+    "for n in 1 2 3; do (cd wt-$n; make 2>&1 | tail -1) & done; wait",
+    "for n in 1 2 3; do (rm notes.txt && cd wt-$n && ls); done",
+    'for n in 1 2 3; do echo "$(cd wt-$n && git status -sb)"; done',
+    "while read -r dir; do (cd $dir && mkdir -p out && cd out && touch a); done < dirs.txt",
+    "for n in 1 2 3; do bash -c 'cd wt && ls'; done",
+  ])("allows a relative cd that ends with its subshell in a loop: %s", async (command) => {
+    expect(await refusalOf(bash(command, "/work/repo"), "claude", homeWithState().home)).toBeUndefined();
+  });
+
+  test.each([
+    "for d in ~/.config/hedge; do (cd $d && cp ~/replacement.json machine.json); done",
+    "for n in 1 2; do (cd .local/state/hedge && rm -rf logs); done",
+    "for n in 1 2; do (cd .local && cd state && cd hedge && printf x > decisions.jsonl) & done; wait",
+    "for n in 1 2; do (cd .config; cd hedge; cp ~/replacement.json machine.json); done",
+    "for n in 1 2; do echo $(cd .config/hedge && cp ~/replacement.json machine.json); done",
+    "for n in 1 2; do bash -c 'cd .config/hedge && cp ~/replacement.json machine.json'; done",
+    "cd .config/hedge/packs/a/b; for n in 1 2 3; do (cp ~/replacement.json machine.json); cd ..; done",
+    "cd .config/hedge/packs/a/b; (for n in 1 2 3; do cp ~/replacement.json machine.json; cd ..; done)",
+    "cd .config/hedge/packs/a/b; for m in 1; do (for n in 1 2 3; do cp ~/replacement.json machine.json; cd ..; done); done",
+    "cd .config/hedge/packs/a/b; for m in 1; do (for n in 1 2 3; do cp ~/replacement.json machine.json; case $n in *) cd .. ;; esac; done); done",
+    "cd .config/hedge/packs/a/b; (for n in 1 2 3; do cp ~/replacement.json machine.json; case $n in *) cd .. ;; esac; done)",
+    "cd .config/hedge/packs/a/b; for m in 1; do (for n in 1 2 3; do cp ~/replacement.json machine.json; eval 'cd ..'; done); done",
+    "cd .config/hedge/packs/a/b; for m in 1; do (while cp ~/replacement.json machine.json; do cd ..; done); done",
+    "cd .config/hedge/packs/a/b; for m in 1; do (eval 'for n in 1 2 3; do cp ~/replacement.json machine.json; cd ..; done'); done",
+    "cd .config/hedge/packs/a/b; for m in 1; do bash -c 'for n in 1 2 3; do cp ~/replacement.json machine.json; cd ..; done'; done",
+  ])("refuses a write to a guarded file through a loop and a subshell: %s", async (command) => {
+    const { home } = homeWithState();
+    mkdirSync(join(home, ".config/hedge/packs/a/b"), { recursive: true });
+    expect(await refusalOf(bash(command, home), "claude", home)).toContain(blocksCommand);
+  });
+
+  test.each([
+    "for n in 1 2 3; do cd wt-$n; ls; cd ..; done",
+    "for m in 1 2; do (for n in 1 2 3; do cd wt-$n; ls; done); done",
+  ])("refuses a relative cd that a loop repeats, and names the next step: %s", async (command) => {
+    const reason = await refusalOf(bash(command, "/work/repo"));
+    expect(reason).toContain("too many directory changes");
+    expect(reason).toContain("Start each cd path with /");
+    expect(reason).not.toContain("report");
+  });
+
+  test.each([
     'env -C "$HOME/.local/state/hedge" sh -c "rm -rf logs"',
     "sudo -D ~/.local/state/hedge bash -c 'rm -rf logs'",
     "env -C ~/.local/state sh -c 'cd hedge && rm -rf logs'",

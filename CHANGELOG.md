@@ -6,6 +6,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Loops over folders pass the ledger guard
+
+- The ledger guard refused harmless loops such as
+  `for n in 1 2 3; do (cd wt-$n && ls); done` with "too many directory
+  changes". It now knows that a subshell's `cd` ends with the subshell.
+- It still refuses a loop that repeats a relative `cd` outside a subshell.
+  That refusal now says how to rewrite the command instead of telling the
+  agent to stop and report it.
+
 ### T3 shows when a task needs you
 
 - When a sign-in needs you, agents with T3's action flag can mark the

@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 
-export type Scope = { parent?: Scope; chdir?: string };
+export type Scope = { parent?: Scope; chdir?: string; loops?: true };
 
 export type Command = {
   name: string;
@@ -26,6 +26,8 @@ export type Command = {
   keywords: string[];
   processSubstitutions: string[];
   inLoop: boolean;
+  /** A loop inside the command's own subshell may repeat it, so a `cd` carries over to the next pass. */
+  loopInScope: boolean;
   tested: boolean;
   after?: string;
   afterAt?: number;
@@ -559,6 +561,11 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
   let loopDepth = 0;
   let scope: Scope = context.scope ?? {};
   let closedGroup = false;
+  const openLoop = () => {
+    loopDepth++;
+    // The `)` of a case pattern ends a scope too early, so the outer scopes count the loop as theirs too.
+    for (let holder: Scope | undefined = scope; holder; holder = holder.parent) holder.loops = true;
+  };
 
   const finishCommand = (after?: string, afterAt?: number) => {
     if (words.length === 0 && !stdin) {
@@ -584,7 +591,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
         commandEnv.set(pair[1], pair[2]);
         index++;
       } else if (keywords.has(text)) {
-        if (loops.has(text)) loopDepth++;
+        if (loops.has(text)) openLoop();
         if (tests.has(text)) tested = true;
         stripped.push(text);
         index++;
@@ -604,7 +611,8 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const name = texts[index] === undefined ? "" : basename(texts[index]);
     const args = texts.slice(index + 1);
     const inLoop = context.inLoop || loopDepth > 0;
-    if (name === "for" || name === "select") loopDepth++;
+    const loopInScope = inLoop && scope.loops === true;
+    if (name === "for" || name === "select") openLoop();
     if (name === "done") loopDepth = Math.max(0, loopDepth - 1);
     if (declarations.has(name)) for (const pair of args.map((arg) => arg.match(assignment))) if (pair) assigned.set(pair[1], pair[2]);
     if (name === "" || declarations.has(name)) for (const [key, value] of assigned) env.set(key, value), commandEnv.set(key, value);
@@ -617,7 +625,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const rawArgs = kept.slice(index + 1).map((word) => word.raw);
     const rawPrefix = kept.slice(0, index).map((word) => word.raw);
     const prefix = kept.slice(0, index).map((word) => basename(word.text));
-    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, redirectTargets, bare, rawName, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
+    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, redirectTargets, bare, rawName, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, loopInScope, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
     words = [];
     stdin = undefined;
   };

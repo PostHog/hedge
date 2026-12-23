@@ -38,8 +38,11 @@ export const commandReason = `Hedge blocked this command: ${ledgerWriters}. Run 
 export const editReason = `Hedge blocked this edit: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const unreadableReason = `Hedge blocked this call: the ledger guard could not read this call, because the hook input is not a tool call it knows. Stop and ask ${machinePerson}.`;
 export const unseenPatchReason = `Hedge blocked this patch: the ledger guard cannot see which files it changes. Stop and ask ${machinePerson}.`;
+class TooManyDirs extends Error {
+  override message = "too many directory changes";
+}
 export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `
-  + `Stop and report this to ${machinePerson}.`;
+  + (error instanceof TooManyDirs ? "Start each cd path with /, put it in its own subshell, such as (cd dir && command), or run one directory per command." : `Stop and report this to ${machinePerson}.`);
 
 const ledgerAppendCall = "--ledger-append";
 const namesLedger = (word: string) =>
@@ -1176,7 +1179,7 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   const seenDirs = new Set<string>(startDirs);
   const noteDir = (target: Set<string>, dir: string) => {
     if (!seenDirs.has(dir)) {
-      if (seenDirs.size >= maxTrackedDirs) throw new Error("too many directory changes");
+      if (seenDirs.size >= maxTrackedDirs) throw new TooManyDirs();
       seenDirs.add(dir);
     }
     const had = target.has(dir);
@@ -1330,7 +1333,7 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
       const incomingIn = prevOp === "&&" ? st.okIn : prevOp === "||" ? st.failIn : st.okIn || st.failIn;
       const active = new Set<string>(incoming);
       let activeIn = incomingIn;
-      const isLoopHead = command.inLoop && prevOp !== "&&" && prevOp !== "||";
+      const isLoopHead = command.loopInScope && prevOp !== "&&" && prevOp !== "||";
       if (isLoopHead) {
         const back = loopBack.get(command.scope);
         if (back) {
@@ -1378,7 +1381,7 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
         st.failIn = priorFailIn || activeIn;
       }
       st.lastAfter = command.after;
-      if (command.inLoop && command.after !== "&&" && command.after !== "||") {
+      if (command.loopInScope && command.after !== "&&" && command.after !== "||") {
         let back = loopBack.get(command.scope);
         if (!back) {
           back = { dirs: new Set<string>(), saved: new Set<string>(), prev: new Set<string>(), entered: false, savedIn: false, prevIn: false };
@@ -1405,7 +1408,7 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   };
   for (let pass = 0; pass <= maxTrackedDirs; pass++) {
     if (!propagate()) break;
-    if (pass === maxTrackedDirs) throw new Error("too many directory changes");
+    if (pass === maxTrackedDirs) throw new TooManyDirs();
   }
   const basesFor = (index: number) => [...commandBases[index]!];
   if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(index).some((base) => writesLedgerAt(command, base, home, state, shadowed, globOpts)))) return commandReason;
