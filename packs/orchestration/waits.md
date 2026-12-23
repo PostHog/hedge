@@ -17,7 +17,7 @@ Before an owning thread waits, read every page of `list_thread_pull_requests`. C
 
 1. Do the work you can now on each independent PR. Check GitHub approval at the current head, the PR's review budget and the proof judge's verdict separately.
 2. For each blocked PR, name the next step and the event that lets you take that step. Verify that it wakes this thread. When another PR must land first, watching the dependent PR alone misses that merge.
-3. Before waiting for review, verify a running review or a review request on the current head. If neither exists, follow the repository's review route. Check whether a team message already went out and who owns it, so nobody is asked twice.
+3. Before waiting for review, verify a running review or a review request on the current head. If neither exists, follow the repository's review route. Check any team message separately from GitHub: who owns it, and whether it went out. Report a missing one to its owner instead of asking the team again.
 
 If one PR needs me or no event can unblock it, follow **Waiting on me** even when another PR has a working watch. A refused card leaves no pending question for that action. Report the refusal and keep that action blocked.
 
