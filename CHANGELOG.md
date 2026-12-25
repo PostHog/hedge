@@ -6,6 +6,18 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The dream can learn how to shorten your notes
+
+- `hedge dream tune <worktree>` shortens a sample of your long memories, asks
+  a model questions about them, and rewrites the shortening rules from the
+  questions it got wrong.
+- It keeps the new rules only when they also answer more questions on notes
+  they were not learned from, with p below 0.05. They land in
+  `dreams/condense.md`, uncommitted, for you to review and merge. The dream then
+  follows them in place of its own.
+- `hedge dream publish` refuses a commit that changes the file, so the nightly
+  dream cannot change its own rules without you.
+
 ### `hedge dream quiz` scores what your memory teaches
 
 - Put questions with checked answers in `evals/memory-quiz.jsonl` of your

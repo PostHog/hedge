@@ -172,7 +172,7 @@ the person reviews change by change and merges.
 
 9. **Report.** Write `dreams/<date>.md` with the body below and commit it
    last. Run `hedge dream check <worktree>` once more, and push only when it
-   exits 0 and `git diff --stat origin/main...HEAD -- evals/memory-quiz.jsonl`
+   exits 0 and `git diff --stat origin/main...HEAD -- evals/memory-quiz.jsonl dreams/condense.md`
    prints nothing. Then push the branch and open a draft PR on the memory repo titled
    `Dream <date>` with the same body:
    `gh pr create --draft --repo <memory.repo> --head dream/<date> --title "Dream <date>" --body-file dreams/<date>.md`.
@@ -205,6 +205,10 @@ the person reviews change by change and merges.
 
 A condensed memory leaves an agent acting as it would with the original. Spend
 the space on what a capable agent would get wrong by guessing.
+
+When `<worktree>/dreams/condense.md` exists, follow its rules in place of the
+list below. `hedge dream tune` learned them from this memory, and the person
+merged them. Never change that file in a dream.
 
 - **Keep first, in the source's exact form**: the command, flag, path, field,
   or setting that works; the trap with its symptom, cause, and repair; numbers

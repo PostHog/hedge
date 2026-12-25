@@ -11,6 +11,7 @@ import { modelAnalyst, modelAsk } from "../lib/dream/analyze.ts";
 import { checkerPrompt, checkerSchema, type Verdict } from "../lib/dream/audit.ts";
 import { finderPrompt, finderSchema, readerPrompt, readerSchema } from "../lib/dream/check.ts";
 import { answerPrompt, answerSchema, gradePrompt, gradeSchema, pickPrompt, pickSchema } from "../lib/dream/quiz.ts";
+import { answerPrompt as examAnswerPrompt, answerSchema as examAnswerSchema, askPrompt, askSchema, condensePrompt, condenseSchema, rewritePrompt, rewriteSchema } from "../lib/dream/tune.ts";
 import { boundedSpawn } from "../lib/dream/spawn.ts";
 import { dreamCommand, dreamPeers, type DreamIo } from "../lib/dream/command.ts";
 
@@ -48,6 +49,16 @@ const io: DreamIo = {
       pick: modelAsk(survey, home, env, boundedSpawn(), pickPrompt, pickSchema),
       answer: modelAsk(survey, home, env, boundedSpawn(), answerPrompt, answerSchema),
       grade: modelAsk(modelFor("implementation", env), home, env, boundedSpawn(), gradePrompt, gradeSchema),
+    };
+  },
+  tuneModels: () => {
+    const [survey, implementation] = [modelFor("survey", env), modelFor("implementation", env)];
+    return {
+      ask: modelAsk(implementation, home, env, boundedSpawn(), askPrompt, askSchema),
+      condense: modelAsk(survey, home, env, boundedSpawn(), condensePrompt, condenseSchema),
+      answer: modelAsk(survey, home, env, boundedSpawn(), examAnswerPrompt, examAnswerSchema),
+      grade: modelAsk(implementation, home, env, boundedSpawn(), gradePrompt, gradeSchema),
+      rewrite: modelAsk(implementation, home, env, boundedSpawn(), rewritePrompt, rewriteSchema),
     };
   },
   launch: (title, prompt) => withT3Session((client) => launchScratchThread(client, { title, prompt, row: modelFor("implementation", env) }), { home, scopes: ["orchestration:read", "orchestration:operate"] }),

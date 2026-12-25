@@ -58,6 +58,7 @@ function io(home: string, fields: Partial<DreamIo> = {}) {
     factReader: () => async () => ({ facts: [] }),
     factFinder: () => async () => ({ places: [] }),
     quizModels: () => { throw new Error("no quiz here"); },
+    tuneModels: () => { throw new Error("no tuning here"); },
     launch: async (title, prompt) => (launched.push({ title, prompt }), "thread-1"),
     ...fields,
   };

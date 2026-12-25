@@ -424,14 +424,17 @@ test("publish pushes nothing while a changed note has lost a fact, and pushes on
   expect(mainOf(home, "show", "main:memory/tech/rule.md")).toContain("Shorter.");
 });
 
-test("publish refuses a commit that changes the quiz, also when the memory is the whole repo", async () => {
+test.each([
+  ["evals/memory-quiz.jsonl", "The quiz grades the dream, so only the person changes it."],
+  ["dreams/condense.md", "The dream follows those rules, so only the person changes them. Open a pull request with that commit."],
+])("publish refuses a commit that changes %s, also when the memory is the whole repo", async (path, reason) => {
   for (const subtree of ["memory", ""]) {
     const { home, worktree } = await dreamWorktree();
-    commit(worktree, "Update: quiz", { "evals/memory-quiz.jsonl": "{}\n" });
+    commit(worktree, "Update: own exam", { [path]: "{}\n" });
     const before = mainOf(home, "rev-parse", "main");
     const { io, said } = quietIo(home, { git: realGit, env: { HEDGE_SETTINGS: JSON.stringify({ ...dreamSettings, "memory.subtree": subtree }) } });
     expect(await dreamCommand(["publish", worktree], io)).toBe(1);
-    expect(said).toEqual(["Hedge dream: the commits change evals/memory-quiz.jsonl. The quiz grades the dream, so only the person changes it."]);
+    expect(said).toEqual([`Hedge dream: the commits change ${path}. ${reason}`]);
     expect(mainOf(home, "rev-parse", "main")).toBe(before);
   }
 });

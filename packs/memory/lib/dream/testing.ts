@@ -31,7 +31,7 @@ export function quietIo(home: string, fields: Partial<DreamIo> = {}) {
   const io: DreamIo = {
     home, env: { HEDGE_SETTINGS: JSON.stringify(dreamSettings) }, self: "hub-host", now: () => dreamNow,
     print: (text) => void printed.push(text), say: (text) => void said.push(text),
-    cwd: home, peers: () => [], onPeer: offline, boxes: () => undefined, git: offline, analyst: offline, checker: offline, factReader: () => async () => ({ facts: [] }), factFinder: offline, quizModels: offline, launch: offline,
+    cwd: home, peers: () => [], onPeer: offline, boxes: () => undefined, git: offline, analyst: offline, checker: offline, factReader: () => async () => ({ facts: [] }), factFinder: offline, quizModels: offline, tuneModels: offline, launch: offline,
     ...fields,
   };
   return { io, printed, said };
