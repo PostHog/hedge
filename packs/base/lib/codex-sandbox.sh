@@ -13,7 +13,8 @@ restricted() {
 }
 
 if [ "${1:-}" = --check ]; then
-  codex=$HOME/.local/bin/codex
+  # sudo leaves ~/.local/bin off PATH.
+  codex=$(command -v codex) || codex=$HOME/.local/bin/codex
   { [ -x "$codex" ] && restricted; } || exit 0
   # Codex skips a bwrap below the current directory, except below /.
   cd /
@@ -41,4 +42,4 @@ if [ -n "${SUDO_USER:-}" ] && ! sudo -u "$SUDO_USER" -H sh "$0" --check; then
   echo "codex-sandbox: Ubuntu's bwrap and its AppArmor profile are in place, but Codex still cannot start a sandboxed command. The line above says why." >&2
   exit 1
 fi
-echo "codex-sandbox: on. Codex can start sandboxed commands."
+echo "codex-sandbox: on. Codex uses Ubuntu's bwrap with its AppArmor profile. Run hedge doctor to check it."

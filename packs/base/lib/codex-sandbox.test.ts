@@ -21,7 +21,7 @@ function write(path: string, text: string, mode = 0o644) {
 }
 
 /** An Ubuntu 24.04 machine. Its codex starts a sandboxed command only through a system bwrap whose AppArmor profile is loaded. */
-function ubuntu({ restrict = "1", container = false, codex = true } = {}) {
+function ubuntu({ restrict = "1", container = false, codex = "home" as "home" | "PATH" | "none" } = {}) {
   const root = temp.make("root-");
   const home = temp.make("home-");
   const bin = temp.make("bin-");
@@ -31,9 +31,9 @@ function ubuntu({ restrict = "1", container = false, codex = true } = {}) {
   write(join(root, "proc/sys/kernel/apparmor_restrict_unprivileged_userns"), `${restrict}\n`);
   mkdirSync(dirname(profile), { recursive: true });
   if (!container) mkdirSync(join(root, "sys/kernel/security/apparmor"), { recursive: true });
-  if (codex)
+  if (codex !== "none")
     write(
-      join(home, ".local/bin/codex"),
+      codex === "home" ? join(home, ".local/bin/codex") : join(bin, "codex"),
       `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
       0o755,
     );
@@ -50,7 +50,7 @@ esac`,
   stub("apparmor_parser", `[ "$1" = -r ] && cp "$2" "${state}/loaded"`);
   stub("sudo", `[ "$1 $2 $3" = "-u someone -H" ] || exit 1\nshift 3\nHOME="${home}" exec "$@"`);
   const run = (...args: string[]) => {
-    const result = Bun.spawnSync(["sh", script, ...args], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root }, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(["sh", script, ...args], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root }, stdout: "pipe", stderr: "pipe" });
     return { code: result.exitCode, stdout: result.stdout.toString().trim(), stderr: result.stderr.toString().trim() };
   };
   const calls = () => (existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8") : "").split("\n").filter(Boolean);
@@ -73,6 +73,13 @@ describe("codex-sandbox.sh", () => {
     const box = ubuntu();
     expect(box.run("--check")).toEqual({ code: waitsForPerson, stdout: "", stderr: blocked });
     expect(box.calls()).toEqual([]);
+  });
+
+  test("checks a Codex that is only on PATH, which Hedge keeps instead of installing its own", () => {
+    const box = ubuntu({ codex: "PATH" });
+    expect(box.run("--check")).toMatchObject({ code: waitsForPerson, stderr: blocked });
+    expect(box.run().code).toBe(0);
+    expect(box.run("--check").code).toBe(0);
   });
 
   test("installs bubblewrap, takes only bwrap's profile from apparmor-profiles, and then the check passes", () => {
@@ -110,7 +117,7 @@ describe("codex-sandbox.sh", () => {
   });
 
   test("its check passes where the fix does not apply: no Codex, no restriction, or a container", () => {
-    expect(ubuntu({ codex: false }).run("--check").code).toBe(0);
+    expect(ubuntu({ codex: "none" }).run("--check").code).toBe(0);
     expect(ubuntu({ restrict: "0" }).run("--check").code).toBe(0);
     expect(ubuntu({ container: true }).run("--check").code).toBe(0);
     const box = ubuntu({ restrict: "0" });
