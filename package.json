@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test --parallel",
+    "test": "n=$(getconf _NPROCESSORS_ONLN); bun test --parallel=$((n > 8 ? 8 : n))",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
