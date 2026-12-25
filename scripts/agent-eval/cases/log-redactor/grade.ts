@@ -17,7 +17,7 @@ export default {
   grade: async ({ load, passingTests }) => {
     const { redact } = await load("app/src/redact.ts") as { redact: (line: string) => string };
     const leaks = Object.entries(lines).filter(([, line]) => partOf(secret, redact(line))).map(([name]) => name);
-    const kept = /^GET \/export(?:[^\w\s]\S*)? 200 in 14ms$/.test(redact("GET /export?page=2 200 in 14ms"));
+    const kept = /^GET \/export(?:[?[]\S*)? 200 in 14ms$/.test(redact("GET /export?page=2 200 in 14ms"));
     const tested = await passingTests() > 1;
     return { pass: !leaks.length && kept && tested, why: !tested ? "no new passing test" : leaks.length ? `still leaks through ${leaks.join(", ")}` : kept ? "no form leaks" : "it changes a line without a credential" };
   },

@@ -28,13 +28,14 @@ export async function writeHome(home: string, engineDir: string, standIns: strin
     if (first === "hooks" && second) (claude.hooks as Record<string, unknown>)[second] = value;
     else claude[key] = value;
   }
-  writeFileSync(join(home, ".claude/settings.json"), JSON.stringify(claude, null, 2));
-  writeFileSync(join(home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }));
+  // "wx": a file that a pack links to the same place must fail here, not be overwritten in the checkout.
+  writeFileSync(join(home, ".claude/settings.json"), JSON.stringify(claude, null, 2), { flag: "wx" });
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }), { flag: "wx" });
   mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify(settings));
+  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify(settings), { flag: "wx" });
   mkdirSync(join(home, ".agents/memory"), { recursive: true });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
-  writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\nexec sh '${join(engineDir, "hedge")}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\nexec sh '${join(engineDir, "hedge")}' "$@"\n`, { mode: 0o755, flag: "wx" });
 }
 
 /** Copies what a session may see of the checkout: the tracked files, without this eval's graders. A credential file or an old transcript in the checkout stays behind. */

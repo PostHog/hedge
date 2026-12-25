@@ -141,8 +141,8 @@ test("an answer that ends its grader counts as wrong", async () => {
 
 test("the table keeps failed sessions out of the score and says how many there were", () => {
   const result = { name: "one", split: "tune" as const, why: "", refused: [], cost: 0, turns: 4, seconds: 10 };
-  const text = table([{ ...result, run: 1, pass: true }, { ...result, run: 2, pass: false }, { ...result, run: 3, pass: false, error: "no result" }]);
-  expect(text).toContain("1/2 (1 not scored)");
+  const text = table([{ ...result, run: 1, pass: true }, { ...result, run: 2, pass: false, turns: 0, seconds: 0 }, { ...result, run: 3, pass: false, error: "no result" }]);
+  expect(text).toMatch(/1\/2 \(1 not scored\) +0\.0 +4\.0 +10\.0/);
 });
 
 test("the home holds the rules, hooks and settings of the checkout, and no skill it could not read", async () => {

@@ -43,8 +43,6 @@ export async function loadCases(folder = join(here, "cases")) {
   return Promise.all(names.map(async (name) => ({ name, dir: join(folder, name), ...(await import(join(folder, name, "grade.ts"))).default as Case })));
 }
 
-const gradeIn = (text: string) => { try { return JSON.parse(text) as Awaited<ReturnType<typeof gradeSession>>; } catch { return undefined; } };
-
 export type Result = Grade & { name: string; split: Case["split"]; run: number; error?: string; refused: string[]; cost: number; turns: number; seconds: number; model?: string };
 
 export function table(results: Result[]) {
@@ -53,7 +51,9 @@ export function table(results: Result[]) {
   const row = (name: string, split: string, list: Result[]) => {
     const scored = list.filter(({ error }) => !error);
     const errors = list.length - scored.length;
-    rows.push([name, split, `${scored.filter(({ pass }) => pass).length}/${scored.length}${errors ? ` (${errors} not scored)` : ""}`, ...scored.length ? [mean(scored, ({ refused }) => refused.length), mean(scored, ({ turns }) => turns), mean(scored, ({ seconds }) => seconds)] : ["-", "-", "-"]]);
+    // A session that ran out of time reports no turns, so it counts as a failure but not in the averages.
+    const finished = scored.filter(({ turns }) => turns);
+    rows.push([name, split, `${scored.filter(({ pass }) => pass).length}/${scored.length}${errors ? ` (${errors} not scored)` : ""}`, ...finished.length ? [mean(finished, ({ refused }) => refused.length), mean(finished, ({ turns }) => turns), mean(finished, ({ seconds }) => seconds)] : ["-", "-", "-"]]);
   };
   for (const name of new Set(results.map(({ name }) => name))) {
     const list = results.filter((result) => result.name === name);
@@ -75,6 +75,7 @@ async function main(args: string[]) {
   const modules = join(options.hedge, "node_modules");
   if (!existsSync(modules)) throw new UsageError(`Run bun install in ${options.hedge} first: its hooks need their packages`);
   if (options.out === "" || options.out && existsSync(resolve(options.out))) throw new UsageError("--out takes the path of a new folder");
+  if (options.out && resolve(options.out).startsWith(`${modules}/`)) throw new UsageError("--out must be outside node_modules, which every session can read");
   const out = resolve(options.out ?? mkdtempSync(join(tmpdir(), "agent-eval-")));
   mkdirSync(out, { recursive: true });
   const built = Bun.spawnSync(["docker", "build", "-q", "-t", image, here], { stdout: "ignore", stderr: "inherit" });
@@ -106,14 +107,13 @@ async function main(args: string[]) {
     const grader = container("ignore", [`${join(log, "log")}:/log:ro`, `${join(log, "grade")}:/grade`, `${here}:/eval:ro`], [image, "timeout", "-k", "5", "60", "bun", "/eval/grade.ts", "/home/dev", "/log/stream.jsonl", `/eval/cases/${item.name}/grade.ts`, "/grade/grade.json"]);
     const graderExit = await grader.exited;
     const graded = join(log, "grade/grade.json");
-    const answer = existsSync(graded) && lstatSync(graded).isFile() ? gradeIn(readFileSync(graded, "utf8")) : undefined;
-    if (!answer) return { name: item.name, split: item.split, run, pass: false, why: "no grade", error: `the grader wrote no grade and ended with exit code ${graderExit}`, refused: [], cost: 0, turns: 0, seconds: 0 };
-    const { read, grade } = answer;
+    if (!existsSync(graded) || !lstatSync(graded).isFile()) throw new Error(`the grader wrote no grade and ended with exit code ${graderExit}`);
+    const { read, grade } = JSON.parse(readFileSync(graded, "utf8")) as Awaited<ReturnType<typeof gradeSession>>;
     // An agent that never finishes gave a wrong answer. Every other early end says nothing about the checkout.
     const slow = exit === 124 && !read.hookError;
     const problem = slow ? undefined : read.hookError ?? read.error ?? (exit ? `the session ended with exit code ${exit}` : undefined);
     const error = problem && `${problem} ${stderr.slice(0, 200)}`.trim();
-    const result = { name: item.name, split: item.split, run, ...error ? { pass: false, why: error, error } : slow ? { pass: false, why: "ran out of time" } : grade, refused: refusals(read), cost: read.cost, turns: slow ? read.bash.length + read.tools.length : read.turns, seconds: slow ? 600 : read.seconds, model: read.model };
+    const result = { name: item.name, split: item.split, run, ...error ? { pass: false, why: error, error } : slow ? { pass: false, why: "ran out of time" } : grade, refused: refusals(read), cost: read.cost, turns: read.turns, seconds: read.seconds, model: read.model };
     console.error(`${error ? "?" : result.pass ? "PASS" : "FAIL"} ${item.name} ${run}: ${result.why}`);
     return result;
   }
@@ -121,7 +121,10 @@ async function main(args: string[]) {
   const queue = Array.from({ length: options.runs }, (_, run) => cases.map((item) => ({ item, run: run + 1 }))).flat();
   const results: Result[] = [];
   await Promise.all(Array.from({ length: options.jobs }, async () => {
-    for (let next = queue.shift(); next; next = queue.shift()) results.push(await runCase(next.item, next.run));
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const { item, run } = next;
+      results.push(await runCase(item, run).catch((error): Result => ({ name: item.name, split: item.split, run, pass: false, why: "no grade", error: String(error), refused: [], cost: 0, turns: 0, seconds: 0 })));
+    }
   }));
   await relay.stop(true);
   rmSync(scratch, { recursive: true, force: true });
