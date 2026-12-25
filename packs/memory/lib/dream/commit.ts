@@ -28,7 +28,7 @@ export function parseChange(args: string[]): MemoryChange | undefined {
     const value = args[++index];
     if (value === undefined || /[\r\n]/.test(value)) return undefined;
     if (arg !== "--dropped") values.set(arg, value.trim());
-    else if (/^\S+#[0-9a-f]{8} \S/.test(value)) dropped.push(value.trim());
+    else if (/^\S.*?#[0-9a-f]{8} \S/.test(value)) dropped.push(value.trim());
     else return undefined;
   }
   const [subject, ...paths] = positionals;
@@ -127,7 +127,7 @@ export async function commitChange(change: MemoryChange, cwd: string, git: (args
   if (unnamedDeleted.length) return { code: 1, message: `${plural(unnamedDeleted, "is deleted, and you did not name it", "are deleted, and you did not name them")}. Name each deleted file to commit its deletion.` };
   const changed = [...await list("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--", ...named), ...await list("ls-files", "-z", "-o", "--exclude-standard", "--", ...named)];
   const unchanged = named.filter((name) => !changed.some((path) => path === name || path.startsWith(`${name}/`)));
-  if (unchanged.length) return { code: 1, message: `${plural(unchanged, "has", "have")} no change to commit.` };
+  if (unchanged.length && !change.dropped.length) return { code: 1, message: `${plural(unchanged, "has", "have")} no change to commit.` };
   const linksNamed = (index: string) => readFileSync(join(top, index), "utf8").split("\n").some((line) => linksIn(line, posix.dirname(index)).some(covers));
   const newIndexes = (await list("ls-files", "-z", "-o", "--exclude-standard")).filter((path) => indexFile.test(path) && !covers(path) && linksNamed(path));
   if (newIndexes.length) return { code: 1, message: `${plural(newIndexes, "is new and links to a named file", "are new and link to a named file")}. Name it too.` };
@@ -142,7 +142,7 @@ export async function commitChange(change: MemoryChange, cwd: string, git: (args
     await g("update-index", "-q", "--refresh");
   };
   const commit = async () => {
-    const answer = await g("commit", "-q", "-F", scratch);
+    const answer = await g("commit", "-q", ...(change.dropped.length ? ["--allow-empty"] : []), "-F", scratch);
     const landed = answer.code !== 0 && (await must("rev-parse", "HEAD")).trim() !== before;
     return landed ? { code: 0, stdout: "", stderr: "" } : answer;
   };

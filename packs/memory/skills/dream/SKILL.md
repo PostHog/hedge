@@ -134,9 +134,11 @@ the person reviews change by change and merges.
      longer matters, give that evidence to the commit of its change:
      `--dropped "<id> <reason>"`. Room is no reason. Condense other text.
 
-   Run it again after the last commit. A **Not checked** line means the model
-   did not answer: run it again. `hedge dream publish` runs the same check and
-   refuses a lost fact. Done when it exits 0 after the last commit.
+   Run it again after the last commit. When it names a fact of a change you
+   already committed, run `hedge dream commit` with the same file and
+   `--dropped`: it records the reason in a commit of its own. A **Not checked**
+   line says why: run it again when the model did not answer, and restore a
+   file that is no Markdown note. Done when it exits 0 after the last commit.
 
 7. **Commit** each change on its own with `hedge dream commit`, run in
    `<worktree>`:
@@ -169,7 +171,8 @@ the person reviews change by change and merges.
    - **Fix**: the 3 to 5 tool problems with the most sessions or importance 3.
 
 9. **Report.** Write `dreams/<date>.md` with the body below and commit it
-   last. Push the branch and open a draft PR on the memory repo titled
+   last. Run `hedge dream check <worktree>` once more, and push only when it
+   exits 0. Then push the branch and open a draft PR on the memory repo titled
    `Dream <date>` with the same body:
    `gh pr create --draft --repo <memory.repo> --head dream/<date> --title "Dream <date>" --body-file dreams/<date>.md`.
    When no step made a change, open nothing. Number the changes in commit
