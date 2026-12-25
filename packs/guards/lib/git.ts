@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { withDirectories } from "./directories.ts";
 import { shortCluster } from "./kill.ts";
-import { onlyReadsText } from "./text-only.ts";
 import { type Command, commandsIn } from "../../base/lib/shell-words.ts";
 import { workflowOff } from "../../base/lib/project-workflow.ts";
 
@@ -555,7 +554,7 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
     const ghArgs = ghArguments(call);
     if ((stack && makesAlias(stack)) || (ghArgs && (call.name !== "gh" || ghAliasHidesStack(ghArgs)))) return aliasReason(person);
     const moved = ghArgs && movesGhConfig(command, extensionExecs);
-    if (moved && !onlyReadsText(command)) return configReason(moved, person);
+    if (moved) return configReason(moved, person);
     if (ghArgs && !expandedGh(ghArgs)) return aliasReason(person);
     if (stack) forced += stackPushes(stack, () => repoAt(directory, []));
     if (call.name !== "git") continue;

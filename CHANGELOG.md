@@ -6,16 +6,11 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### Words such as `sudo` in a search no longer block `gh`
+### The `gh` refusal names the word it found
 
-- The shell guards refused a `gh` call when a search pattern, a title or a
-  message in the same command held a word such as `env`, `exec`, `sudo` or
-  `HOME`. They now read such a word as text when the whole command is plain
-  words, quoted strings and separators, and only prints, searches, or runs a
-  known `git` or `gh` command.
-- Any other command with such a word is still refused, also a harmless one with
-  a variable, a redirect or a here-document. The refusal names the word and
-  says to run `gh` in a call of its own.
+- When the shell guards refuse a `gh` call because of a word such as `sudo`,
+  `env`, `exec` or `HOME`, the refusal now names that word. When the word is
+  only text, such as a search pattern, it says to run `gh` in a call of its own.
 
 ### A merged PR keeps its proof receipt
 

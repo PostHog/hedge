@@ -1532,6 +1532,16 @@ describe("the Git guard", () => {
   });
 
   test.each([
+    ['git grep "a sudo b"; gh pr list', "sudo"],
+    ["ls; HOME=/x gh pr list", "HOME"],
+    ["gh pr list; exec -c gh pr list", "exec"],
+    ["gh pr list; $'\\x65nv' -i gh pr list", "$'…'"],
+  ])("the refusal of %s names the word it found", async (command, word) => {
+    const home = homeWith(withGuards());
+    expect((await preToolUse(home, "claude", bash(command, await repo("feature")), { guardAsProcess: true })).refusal).toContain(`The word it found is \`${word}\`. If that is only text, such as a search pattern, run gh in a call of its own.`);
+  });
+
+  test.each([
     "gh pr list --head fix/env",
     "gh pr create --head env/setup --base main --title Setup --body Setup",
     "gh pr checkout sudo",
