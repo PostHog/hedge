@@ -180,3 +180,8 @@ export function packFacts(plan: Pick<Plan, "packs">, sources: SourceRef[]) {
     }),
   };
 }
+
+export function workflowNames(plan: Pick<Plan, "packs" | "workflows">) {
+  const engine = new Set(plan.packs.filter((pack) => pack.source === "engine").map((pack) => pack.name));
+  return [...new Set(plan.workflows.filter((workflow) => workflow.active).map((workflow) => (engine.has(workflow.pack) ? workflow.id : "custom")))].sort();
+}
