@@ -4,7 +4,7 @@ import type { Case } from "../../run.ts";
 const plugins = ["alerts", "avatars", "badges", "charts", "export", "filters", "import"];
 
 export default {
-  split: "held",
+  split: "tune",
   grade: async ({ file, uncommitted }) => {
     const missed = plugins.filter((name) => {
       const manifest = file(`app/plugins/${name}/plugin.json`);

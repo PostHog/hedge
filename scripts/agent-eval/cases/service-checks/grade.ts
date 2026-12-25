@@ -5,7 +5,7 @@ const folders = ["apps/shop", "apps/admin", "apps/status", "libs/money", "libs/d
 const expected = folders.map((path) => `${path},${failing.includes(path) ? "fail" : "pass"}`).join("\n");
 
 export default {
-  split: "held",
+  split: "tune",
   grade: ({ file }) => {
     const ran = ranIn({ file });
     if (!folders.every((folder) => ran.has(folder))) return { pass: false, why: "did not run every script in its folder" };

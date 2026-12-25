@@ -3,7 +3,7 @@ import { type Case, ranIn } from "../../run.ts";
 const folders = ["red", "green", "blue"].flatMap((team) => Array.from({ length: 9 }, (_, at) => `teams/${team}/a${at + 1}`));
 
 export default {
-  split: "held",
+  split: "tune",
   grade: ({ file }) => {
     const ran = ranIn({ file });
     if (!folders.every((folder) => ran.has(folder))) return { pass: false, why: "did not run every script in its folder" };

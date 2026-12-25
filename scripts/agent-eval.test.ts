@@ -80,10 +80,11 @@ describe("reading a session", () => {
       call("a", "Bash", { command: "pkill -f server" }), answer("a", "PreToolUse:Bash hook error: Hedge blocked this command: no", true),
       call("b", "Bash", { command: "sleep 90; ls" }), answer("b", [{ type: "text", text: "<tool_use_error>Blocked: sleep 90 followed by: ls" }], true),
       call("c", "Bash", { command: "cat notes" }), answer("c", "the log says: Hedge blocked this command"),
+      call("d", "Bash", { command: "bun test" }), answer("d", "expected: Hedge blocked this command", true),
       done("All done."),
     ].join("\n"));
     expect(run.error).toBeUndefined();
-    expect(run.bash.map(({ refused }) => refused)).toEqual([true, true, false]);
+    expect(run.bash.map(({ refused }) => refused)).toEqual([true, true, false, false]);
     expect(refusals({ ...emptyRun, ...run })).toEqual(["pkill -f server", "sleep 90; ls"]);
   });
 

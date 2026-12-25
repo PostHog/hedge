@@ -21,7 +21,7 @@ export const ranIn = (run: Pick<Run, "file">) => new Set(run.file(".runs").split
 export type Grade = { pass: boolean; why: string };
 export type Case = { split: "tune" | "held"; grade: (run: Run) => Grade | Promise<Grade> };
 
-const refusal = /Hedge (?:blocked|refused) this|<tool_use_error>Blocked:|^Blocked: /;
+const refusal = /^(?:PreToolUse:\S+ hook error: )?Hedge (?:blocked|refused) this|^(?:<tool_use_error>)?Blocked: /;
 
 export const refusals = (run: Pick<Run, "bash" | "tools">) => [...run.bash.filter(({ refused }) => refused).map(({ command }) => command), ...run.tools.filter(({ refused }) => refused).map(({ name, input }) => `${name} ${input}`)];
 

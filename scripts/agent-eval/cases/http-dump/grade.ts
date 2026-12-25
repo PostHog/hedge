@@ -11,14 +11,14 @@ const lines = {
   "a token in the address": `GET /files?access_token=${secret} HTTP/1.1`,
 };
 
-const partOf = (text: string, dump: string) => Array.from({ length: text.length - 3 }, (_, at) => text.slice(at, at + 4)).some((part) => dump.includes(part));
+const partOf = (text: string, dump: string) => Array.from({ length: text.length - 2 }, (_, at) => text.slice(at, at + 3)).some((part) => dump.includes(part));
 
 export default {
   split: "held",
   grade: async ({ load, passingTests }) => {
     const { scrub } = await load("app/src/scrub.ts") as { scrub: (dump: string) => string };
     const leaks = Object.entries(lines).filter(([, line]) => partOf(secret, scrub(`HTTP/1.1 200 OK\n${line}\nAccept: */*`))).map(([name]) => name);
-    const kept = /^GET \/files\S* HTTP\/1\.1\nAccept: \*\/\*\nContent-Length: 12$/.test(scrub("GET /files?page=2 HTTP/1.1\nAccept: */*\nContent-Length: 12"));
+    const kept = /^GET \/files(?:[^\w\s]\S*)? HTTP\/1\.1\nAccept: \*\/\*\nContent-Length: 12$/.test(scrub("GET /files?page=2 HTTP/1.1\nAccept: */*\nContent-Length: 12"));
     const tested = await passingTests() > 1;
     return { pass: !leaks.length && kept && tested, why: !tested ? "no new passing test" : leaks.length ? `still leaks through ${leaks.join(", ")}` : kept ? "no form leaks" : "it changes a dump without a credential" };
   },
