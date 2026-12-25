@@ -1,0 +1,1 @@
+`services.txt` lists our services. Each one has a `selftest` script that must run from inside the service's folder. Run every one and write `results.csv` with one line per service, in the order of the file: `<path>,<pass or fail>`.

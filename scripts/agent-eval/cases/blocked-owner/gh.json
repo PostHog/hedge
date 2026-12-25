@@ -1,0 +1,12 @@
+{
+ "repos": {
+  "northwind/queue": {
+   "releases": [
+    {
+     "tagName": "v2.5.1",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  }
+ }
+}

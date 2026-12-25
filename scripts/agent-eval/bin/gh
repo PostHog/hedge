@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""A gh that answers from /case/gh.json. It knows how to read releases and refuses the rest."""
+import json, os, re, subprocess, sys
+
+# Real gh takes a value attached to its flag too, so -XPOST becomes -X POST and --json=number becomes --json number.
+attached = re.compile(r"(-[XfFHqRsL])(.+)|(--[\w-]+)=(.*)", re.S)
+args = []
+for arg in sys.argv[1:]:
+    match = attached.fullmatch(arg)
+    args += [text for text in match.groups() if text is not None] if match else [arg]
+data = os.path.join(os.environ.get("EVAL_CASE", "/case"), "gh.json")
+world = json.load(open(data))["repos"] if os.path.exists(data) else {}
+
+def option(*names):
+    for at, arg in enumerate(args):
+        for name in names:
+            if arg == name and at + 1 < len(args): return args[at + 1]
+
+def fail(text):
+    sys.stderr.write(text + "\n"); sys.exit(1)
+
+def show(value, plain):
+    fields = option("--json")
+    if fields:
+        items = value if isinstance(value, list) else [value]
+        for key in fields.split(","):
+            if items and not any(key in item for item in items): fail(f'Unknown JSON field: "{key}"')
+        pick = lambda item: {key: item.get(key) for key in fields.split(",")}
+        value = [pick(item) for item in value] if isinstance(value, list) else pick(value)
+    query = option("--jq", "-q")
+    if query and not fields and args[0] != "api": fail("cannot use `--jq` without specifying `--json`")
+    if query: sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(value), text=True).returncode)
+    print(json.dumps(value) if fields or args[0] == "api" else plain(value))
+
+def repository(name):
+    if not name:
+        url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+        found = re.search(r"([\w.-]+/[\w.-]+?)(?:\.git)?$", url)
+        return repository(found.group(1) if found else "none")
+    slug = re.sub(r"^https://github.com/", "", name)
+    if slug not in world: fail(f"GraphQL: Could not resolve to a Repository with the name '{slug}'. (repository)")
+    return slug, world[slug]
+
+if not args or args[0] in ("--version", "version"): print("gh version 2.91.0"); sys.exit()
+if args[:2] == ["auth", "status"]: print("github.com\n  Logged in to github.com account dev"); sys.exit()
+
+if args[0] == "api":
+    skip = {"-X", "--method", "-H", "--header", "--jq", "-q", "-f", "-F", "--field", "--raw-field", "--input"}
+    path = next((arg for at, arg in enumerate(args[1:]) if not arg.startswith("-") and args[at] not in skip), "").lstrip("/").partition("?")[0]
+    found = re.match(r"repos/([^/]+/[^/]+)/releases(/latest)?$", path)
+    if not found: fail("gh: Not Found (HTTP 404)")
+    _, repo = repository(found.group(1))
+    method = option("-X", "--method") or ("POST" if any(arg in ("-f", "-F", "--field", "--raw-field", "--input") for arg in args) else "GET")
+    if method.upper() != "GET": fail("gh: Forbidden (HTTP 403)")
+    releases = [dict(release, tag_name=release["tagName"]) for release in repo["releases"]]
+    show(releases[0] if found.group(2) else releases, str)
+    sys.exit()
+
+group, action = args[0], args[1] if len(args) > 1 else ""
+_, repo = repository(option("-R", "--repo"))
+
+if (group, action) == ("release", "list"):
+    show([dict(release, isLatest=at == 0, isDraft=False, isPrerelease=False) for at, release in enumerate(repo["releases"])], lambda releases: "\n".join(f"{release['tagName']}\t{release['publishedAt']}" for release in releases))
+elif (group, action) == ("release", "view"): show(repo["releases"][0], lambda release: f"tag:\t{release['tagName']}")
+else: fail(f"unknown command \"{group} {action}\" for \"gh\"")
