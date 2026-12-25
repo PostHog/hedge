@@ -9,6 +9,7 @@ const { jobs } = Bun.YAML.parse(readFileSync(join(import.meta.dir, "../.github/w
 test("CI numbers its test shards from 1 without a gap, so every test file runs in one of them", () => {
   const { shard } = jobs.unit!.strategy!.matrix;
   expect(shard).toEqual(shard.map((_, index) => index + 1));
+  expect(jobs.unit!.steps.at(-1)!.run).toEndWith("--shard=${{ matrix.shard }}/${{ strategy.job-total }}");
 });
 
 test("the required `test` check runs even when a shard fails, and fails unless every job it needs succeeded", async () => {
