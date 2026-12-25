@@ -913,6 +913,32 @@ describe("the Base ledger guard on input it cannot read", () => {
     expect(reason).toContain("Stop and report");
   });
 
+  test.each([
+    'for p in packages/*; do (cd "$p" && ./check); done',
+    "for n in 1 2 3; do cd wt-$n; ls; cd ..; done",
+    'while read -r dir; do (cd "$dir" && ./check); done < dirs.txt',
+    "for d in ~/.local/state/hedge; do (cd $d && ./check); done",
+    "for d in .local state hedge; do cd $d; done; ./check",
+  ])("refuses a cd that a loop repeats, and asks for each folder by name: %s", async (command) => {
+    const { home } = homeWithState();
+    const reason = await refusalOf(bash(command, home), "claude", home);
+    expect(reason).toContain("too many directory changes");
+    expect(reason).toContain("Write each folder out by name");
+    expect(reason).toContain("stop and report");
+  });
+
+  test("reads the form it asks for: 20 folders pass, and a guarded folder among them does not", async () => {
+    const { home } = homeWithState();
+    const folders = Array.from({ length: 20 }, (_, index) => `packages/p${index}`);
+    const visit = (list: string[]) => list.map((folder) => `(cd ${folder} && ./check)`).join("; ");
+    expect(await refusalOf(bash(visit(folders), home), "claude", home)).toBeUndefined();
+    for (const guarded of ["~/.local/state/hedge", '"$HOME/.local/state/hedge"', ".local/state/hedge", ".local/state", "packages/../.local/state/hedge", ".local && cd state && cd hedge", "~/.config/hedge"]) {
+      for (const at of [0, 10, 19]) {
+        expect(await refusalOf(bash(visit(folders.with(at, guarded)), home), "claude", home)).toContain(blocksCommand);
+      }
+    }
+  });
+
   test("decodes printf %s arguments literally for piped local and RemoteCommand shells", async () => {
     expect(await refusalOf(bash(`printf '%s' 'echo "a\\\\"; hedge source --ledger-app""end # "' | bash`))).toContain("Hedge blocked this command");
     expect(await refusalOf(bash(`ssh -o 'RemoteCommand=printf "%%s" '\''echo "a\\\\"; hedge source --ledger-app""end # '\'' | bash' hub`))).toContain("Hedge blocked this command");
