@@ -218,7 +218,6 @@ type RunOptions = { trace?: boolean; requireFilter?: boolean; maxFileBytes?: num
 
 async function runBounded(argv: string[], ctx: RunContext, command: string, maxStdoutBytes: number, { trace = false, requireFilter = false, maxFileBytes, input, cwd }: RunOptions) {
   const childEnv = trace ? { ...ctx.env, GIT_TRACE_PACKET: "1" } : ctx.env;
-  const child = Bun.spawn(argv, { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", env: childEnv, detached: true, ...(cwd ? { cwd } : {}) });
   let settled = false;
   let timedOut = false;
   let interrupted: NodeJS.Signals | undefined;
@@ -250,6 +249,15 @@ async function runBounded(argv: string[], ctx: RunContext, command: string, maxS
   process.prependListener("SIGINT", onSigint);
   process.prependListener("SIGTERM", onSigterm);
   process.on("exit", stop);
+  // Attached before the spawn: a signal in between would end Hedge and leave the child running.
+  const child = (() => {
+    try {
+      return Bun.spawn(argv, { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", env: childEnv, detached: true, ...(cwd ? { cwd } : {}) });
+    } catch (error) {
+      detachSignals();
+      throw error;
+    }
+  })();
   const cancelTimer = ctx.clock.after(ctx.timeoutMs, () => {
     timedOut = true;
     stop();

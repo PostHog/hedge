@@ -6,6 +6,12 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### An interrupted source download leaves no git process behind
+
+- When you stop Hedge just as it starts a `git` command for a skill source,
+  that command now stops too. Before, a signal in that short gap ended Hedge
+  and left `git` and its sign-in helper running.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or
