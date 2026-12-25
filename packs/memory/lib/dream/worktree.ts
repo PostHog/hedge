@@ -19,13 +19,13 @@ export async function sameRepo(path: string, memory: string, git: GitIn): Promis
   return own !== undefined && own === (await commonDir(memory, git));
 }
 
-export async function addDreamWorktree(home: string, memory: string, date: string, git: GitIn): Promise<string> {
-  const path = join(dreamWorktrees(home), date);
+export async function addDreamWorktree(home: string, memory: string, date: string, git: GitIn, kind: "dream" | "deep" = "dream"): Promise<string> {
+  const path = join(dreamWorktrees(home), kind === "deep" ? `deep-${date}` : date);
   if (existsSync(path)) {
     if (await sameRepo(path, memory, git)) return path;
-    throw new Error(`${path} is not a worktree of the memory checkout ${memory}. Move it away, then prepare again.`);
+    throw new Error(`${path} is not a worktree of the memory checkout ${memory}. Move it away, then run this again.`);
   }
-  const branch = `dream/${date}`;
+  const branch = `${kind}/${date}`;
   await git(["-C", memory, "fetch", "--quiet", "origin"]);
   const kept = (await git(["-C", memory, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
   const added = await git(["-C", memory, "worktree", "add", "--quiet", path, ...(kept ? [branch] : ["-b", branch, "origin/main"])]);

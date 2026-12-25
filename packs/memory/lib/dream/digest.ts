@@ -22,6 +22,8 @@ const errorLimit = 400;
 export const dreamSessionsKey = "hub.dreamSessions";
 export const sessionKeepDays = 30;
 export const dreamPromptStart = "Follow the dream skill";
+export const deepFixesKey = "hub.deepDreamFixes";
+export const deepPromptStart = "Follow the deep-dream skill";
 
 export const stateDir = (home: string, env: Env) => join(env.XDG_STATE_HOME || join(home, ".local/state"), "hedge/dream");
 export const inboxDir = (home: string, env: Env) => join(stateDir(home, env), "inbox");
@@ -212,7 +214,7 @@ const within = (path: string, root: string) => path === root || path.startsWith(
 
 function belongsToDream(digest: Digest, home: string, env: Env): boolean {
   const opening = digest.entries.find((entry) => entry.role === "user")?.text ?? "";
-  return within(digest.cwd, memoryCheckout(home, env)) || within(digest.cwd, stateDir(home, env)) || within(digest.cwd, dreamWorktrees(home)) || opening.startsWith(dreamPromptStart);
+  return within(digest.cwd, memoryCheckout(home, env)) || within(digest.cwd, stateDir(home, env)) || within(digest.cwd, dreamWorktrees(home)) || [dreamPromptStart, deepPromptStart].some((start) => opening.startsWith(start));
 }
 
 export function localDigests(home: string, machine: string, since: number, env: Env, dreams = false): Digest[] {
@@ -263,9 +265,10 @@ export async function saveBoxDigests(coder: Pick<Coder, "ssh">, box: string, hom
   }
 }
 
-export function dreamIsOn(env: Env): boolean {
-  return env.HEDGE_SETTINGS ? dreamSessionsKey in (JSON.parse(env.HEDGE_SETTINGS) as Record<string, unknown>) : false;
-}
+// Hedge passes a workflow's settings only while it is on.
+const isSet = (key: string, env: Env) => (env.HEDGE_SETTINGS ? key in (JSON.parse(env.HEDGE_SETTINGS) as Record<string, unknown>) : false);
+export const dreamIsOn = (env: Env) => isSet(dreamSessionsKey, env);
+export const deepDreamIsOn = (env: Env) => isSet(deepFixesKey, env);
 
 export function dreamHooks(env: Env, home: string, coder: () => Pick<Coder, "ssh">): BoxHooks {
   return dreamIsOn(env) ? { stopping: (box) => saveBoxDigests(coder(), box, home, env) } : {};

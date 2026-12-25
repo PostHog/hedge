@@ -403,7 +403,7 @@ describe("the site build", () => {
     expect(slack[2].find(([key]) => key === "slack.pagerTimeZone")).toEqual(["slack.pagerTimeZone", "Page you for an urgent Slack mention stays off until it is set"]);
     expect(shown("packs/guards/index.html").slice(0, 2)).toEqual(["Settings 7 optional settings", "Your agent sets up Guards with you and syncs it to every machine."]);
     const memory = shown("packs/memory/index.html");
-    expect(memory[0]).toBe("Settings 7 settings: 1 set automatically during setup, 1 needed to turn on a workflow, 5 optional");
+    expect(memory[0]).toBe("Settings 8 settings: 1 set automatically during setup, 1 needed to turn on a workflow, 6 optional");
     expect(memory[2].find(([key]) => key === "memory.repo")).toEqual(["memory.repo", "Default: from your context repo | Set automatically during setup"]);
     expect(shown("packs/pull-requests/index.html")[0]).toBe("Settings 18 settings: 3 required across optional workflows, 15 optional");
     const htmlTitle = await buildSite({

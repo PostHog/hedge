@@ -261,7 +261,7 @@ test("prepare refuses a ~/dev/dream/<date> folder that is not a worktree of the 
   expect(await dreamCommand(["prepare"], io)).toBe(1);
 
   expect(printed).toEqual([]);
-  expect(said.at(-1)).toBe(`Hedge dream: prepare failed: ${folder} is not a worktree of the memory checkout ${join(home, ".agents/memory")}. Move it away, then prepare again.`);
+  expect(said.at(-1)).toBe(`Hedge dream: prepare failed: ${folder} is not a worktree of the memory checkout ${join(home, ".agents/memory")}. Move it away, then run this again.`);
 });
 
 test("prepare still prints the run and adds the worktree from the last fetched main when the audit fails, and says why", async () => {

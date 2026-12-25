@@ -103,7 +103,7 @@ describe("the context library of the Memory pack", () => {
 
   test("a profile that still names the old Context library pack gets the library, and no shared memory", () => {
     const old = withPack({ packs: ["context-library"], workflows: { "context-library": true }, settings: { "context-library.repo": "me/notes" } });
-    expect(old.workflows.filter((workflow) => workflow.pack === "memory").map((workflow) => [workflow.id, workflow.active])).toEqual([["shared-memory", false], ["context-library", true], ["dream", false]]);
+    expect(old.workflows.filter((workflow) => workflow.pack === "memory").map((workflow) => [workflow.id, workflow.active])).toEqual([["shared-memory", false], ["context-library", true], ["dream", false], ["deep-dream", false]]);
     expect(old.jobs.map((job) => job.id)).toEqual(expect.arrayContaining(["context-sync"]));
     expect(old.jobs.map((job) => job.id)).not.toContain("memory-sync");
     expect(old.unanswered).toEqual([]);
@@ -209,7 +209,7 @@ describe("finding documents", () => {
   });
 
   test("search neither matches nor shows a secret: a private key's lines or a token past the excerpt's cut", async () => {
-    const keyBody = `b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACBkZXBsb3kta2V5LWJvZHktbGluZS10d28AAAAAAAAAAAAAAAAAAAAAAAAA`;
+    const keyBody = ["b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW", "QyNTUxOQAAACBkZXBsb3kta2V5LWJvZHktbGluZS10d28AAAAAAAAAAAAAAAAAAAAAAAAA"].join("\n");
     const runbook = `---\ntitle: Deploy runbook\n---\n\n${"-----BEGIN"} OPENSSH ${"PRIVATE"} KEY-----\n${keyBody}\n${"-----END"} OPENSSH ${"PRIVATE"} KEY-----\n\nquokka ${"step ".repeat(28)}${secretToken}\n`;
     const machine = await library({ "notes/deploy-runbook.md": runbook });
     await hedgeContext(machine, ["sync"]);

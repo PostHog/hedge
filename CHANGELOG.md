@@ -6,6 +6,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A weekly deep dream fixes what your notes work around
+
+- Turn on `deep-dream` next to `dream`. Each Monday your hub reads every note
+  and the week's reported problems, looks for the root causes behind them, and
+  opens a draft pull request for each of the five that cost your agents most:
+  in a script, a lint rule, CI, a skill, or your product.
+- A note stays until its fix is live. The next deep dream then deletes it, and
+  checks whether the problem came back.
+- It also opens one draft pull request on your memory repo, with what it fixed,
+  what held, and what comes next. Nothing merges without you.
+- It is off by default. A run starts one agent and up to five workers.
+  `hedge dream deep` starts one now.
+
 ### `hedge dream quiz` scores what your memory teaches
 
 - Put questions with checked answers in `evals/memory-quiz.jsonl` of your
