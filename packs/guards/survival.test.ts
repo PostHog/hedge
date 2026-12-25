@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { AvailableSource } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { packageAgeCommand } from "./lib/package-age.ts";
@@ -14,6 +14,7 @@ beforeAll(async () => (engine = await engineSource()));
 const plan = (workflows: Record<string, boolean>, machine = devbox) => resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["guards"], workflows }, machine);
 
 describe("the package age workflow", () => {
+  const pnpmFile = (home: string) => join(home, process.platform === "darwin" ? "Library/Preferences" : ".config", "pnpm/config.yaml");
   const packageAge = join(import.meta.dir, "commands/package-age.ts");
   const hedge = (home: string, ...args: string[]) => {
     const result = Bun.spawnSync(["bun", packageAge, ...args], { env: { PATH: process.env.PATH!, HOME: home }, stdout: "pipe", stderr: "pipe" });
@@ -35,7 +36,7 @@ describe("the package age workflow", () => {
     const home = temp.make("home-");
     expect(hedge(home, "--check").code).toBe(1);
     expect(hedge(home)).toMatchObject({ code: 0, stdout: expect.stringContaining("3-day minimum release age") });
-    expect(readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")).toBe("minimumReleaseAge: 4320 # Hedge package-age\n");
+    expect(readFileSync(pnpmFile(home), "utf8")).toBe("minimumReleaseAge: 4320 # Hedge package-age\n");
     expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe("[install]\nminimumReleaseAge = 259200 # Hedge package-age\n");
     expect(hedge(home, "--check").code).toBe(0);
     expect(hedge(home)).toEqual({ code: 0, stdout: "" });
@@ -43,16 +44,16 @@ describe("the package age workflow", () => {
 
   test("keeps every key the person already set and adds only the missing age", () => {
     const home = temp.make("home-");
-    write(join(home, ".config/pnpm/config.yaml"), "store-dir: /data/pnpm");
+    write(pnpmFile(home), "store-dir: /data/pnpm");
     write(join(home, ".bunfig.toml"), '[install]\nregistry = "https://registry.example"\n\n[test]\npreload = ["./setup.ts"]\n');
     expect(hedge(home).code).toBe(0);
-    expect(readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")).toBe("store-dir: /data/pnpm\nminimumReleaseAge: 4320 # Hedge package-age\n");
+    expect(readFileSync(pnpmFile(home), "utf8")).toBe("store-dir: /data/pnpm\nminimumReleaseAge: 4320 # Hedge package-age\n");
     expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe('[install]\nminimumReleaseAge = 259200 # Hedge package-age\nregistry = "https://registry.example"\n\n[test]\npreload = ["./setup.ts"]\n');
   });
 
   test("turning Guards off removes only the settings Hedge added, including after a partial edit", () => {
     const home = temp.make("home-");
-    const yaml = join(home, ".config/pnpm/config.yaml");
+    const yaml = pnpmFile(home);
     const toml = join(home, ".bunfig.toml");
     const registry = '[install]\r\nregistry = "https://registry.example"\r\n';
     write(toml, registry);
@@ -69,7 +70,7 @@ describe("the package age workflow", () => {
   test("a pre-existing age identical to the default survives removal", () => {
     const home = temp.make("home-");
     const toml = join(home, ".bunfig.toml");
-    const yaml = join(home, ".config/pnpm/config.yaml");
+    const yaml = pnpmFile(home);
     write(toml, "[install]\nminimumReleaseAge = 259200\n");
     write(yaml, "store-dir: /data/pnpm\n");
     expect(hedge(home).code).toBe(0);
@@ -81,7 +82,7 @@ describe("the package age workflow", () => {
   test("an invalid config leaves the other tool alone, so a failed step owns no settings", () => {
     for (const invalid of ["pnpm", "Bun"]) {
       const home = temp.make("home-");
-      const yaml = join(home, ".config/pnpm/config.yaml");
+      const yaml = pnpmFile(home);
       const toml = join(home, ".bunfig.toml");
       if (invalid === "pnpm") write(yaml, "- not a mapping\n");
       else write(toml, "[install\n");
@@ -109,11 +110,11 @@ describe("the package age workflow", () => {
 
   test("never changes an age the person chose", () => {
     const home = temp.make("home-");
-    write(join(home, ".config/pnpm/config.yaml"), "minimumReleaseAge: 10080\n");
+    write(pnpmFile(home), "minimumReleaseAge: 10080\n");
     write(join(home, ".bunfig.toml"), "[install]\nminimumReleaseAge = 0\n");
     expect(hedge(home, "--check").code).toBe(0);
     expect(hedge(home)).toEqual({ code: 0, stdout: "" });
-    expect(readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")).toBe("minimumReleaseAge: 10080\n");
+    expect(readFileSync(pnpmFile(home), "utf8")).toBe("minimumReleaseAge: 10080\n");
     expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe("[install]\nminimumReleaseAge = 0\n");
   });
 
@@ -127,7 +128,7 @@ describe("the package age workflow", () => {
     ];
     for (const [text, edited] of cases) {
       const home = temp.make("home-");
-      write(join(home, ".config/pnpm/config.yaml"), "minimumReleaseAge: 4320\n");
+      write(pnpmFile(home), "minimumReleaseAge: 4320\n");
       write(join(home, ".bunfig.toml"), text);
       const result = hedge(home);
       const after = readFileSync(join(home, ".bunfig.toml"), "utf8");
@@ -157,10 +158,122 @@ describe("the package age workflow", () => {
     for (const [text, code] of cases) {
       const home = temp.make("home-");
       write(join(home, ".bunfig.toml"), "[install]\nminimumReleaseAge = 259200\n");
-      write(join(home, ".config/pnpm/config.yaml"), text);
-      expect([text, hedge(home).code, readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")]).toEqual([text, code, text]);
+      write(pnpmFile(home), text);
+      expect([text, hedge(home).code, readFileSync(pnpmFile(home), "utf8")]).toEqual([text, code, text]);
       expect([text, hedge(home, "--check").code]).toEqual([text, code]);
     }
+  });
+
+  function macHome() {
+    const home = temp.make("home-");
+    const yaml = join(home, "Library/Preferences/pnpm/config.yaml");
+    const toml = join(home, ".bunfig.toml");
+    const run = (...args: string[]) => packageAgeCommand(args, { home, platform: "darwin", print: () => {} });
+    return { home, yaml, toml, run };
+  }
+
+  test("skipping pnpm backs up only Hedge's file once and keeps Bun managed across runs", () => {
+    const { run, yaml, toml } = macHome();
+    expect(run()).toBe(0);
+    const original = readFileSync(yaml, "utf8");
+    expect(run("--skip-pnpm")).toBe(0);
+    expect(existsSync(yaml)).toBe(false);
+    expect(run("--skip-pnpm")).toBe(0);
+    expect(run("--check")).toBe(0);
+    expect(run("--left")).toBe(0);
+    expect(run("--undo")).toBe(0);
+    expect(run("--left")).toBe(1);
+    expect(run("--check")).toBe(1);
+    expect(run()).toBe(0);
+    expect(readFileSync(toml, "utf8")).toContain("minimumReleaseAge = 259200");
+    expect(existsSync(yaml)).toBe(false);
+    const backups = readdirSync(dirname(yaml));
+    expect(backups).toHaveLength(1);
+    const backup = join(dirname(yaml), backups[0]!, "config.yaml");
+    expect(readFileSync(backup, "utf8")).toBe(original);
+    expect(run("--include-pnpm")).toBe(0);
+    expect(run("--check")).toBe(1);
+    expect(run()).toBe(0);
+    expect(readFileSync(yaml, "utf8")).toBe(original);
+    expect(readFileSync(backup, "utf8")).toBe(original);
+  });
+
+  test("a fresh Mac can skip pnpm without affecting another home or creating a config", () => {
+    const { run, yaml } = macHome();
+    expect(run("--skip-pnpm")).toBe(0);
+    expect(run()).toBe(0);
+    expect(run("--check")).toBe(0);
+    expect(existsSync(dirname(yaml))).toBe(false);
+    const other = macHome();
+    expect(other.run()).toBe(0);
+    expect(existsSync(other.yaml)).toBe(true);
+  });
+
+  test("skipping pnpm leaves personal, empty and edited files alone even on undo", () => {
+    for (const text of ["ignoreScripts: true\n", "", "minimumReleaseAge: 4320\n", "minimumReleaseAge: 30 # Hedge package-age\n"]) {
+      const { run, yaml } = macHome();
+      write(yaml, text);
+      expect(run("--skip-pnpm")).toBe(0);
+      expect(run()).toBe(0);
+      expect(run("--check")).toBe(0);
+      expect(run("--undo")).toBe(0);
+      expect(run("--left")).toBe(1);
+      expect(readFileSync(yaml, "utf8")).toBe(text);
+      expect(readdirSync(dirname(yaml))).toEqual(["config.yaml"]);
+    }
+  });
+
+  test("skipping keeps a mixed file intact until the workflow is turned off", () => {
+    const { run, yaml, toml } = macHome();
+    const personal = "ignoreScripts: true\n";
+    write(yaml, personal);
+    write(toml, "[install]\nminimumReleaseAge = 0\n");
+    expect(run()).toBe(0);
+    const mixed = readFileSync(yaml, "utf8");
+    expect(mixed).toContain("# Hedge package-age");
+    expect(run("--skip-pnpm")).toBe(0);
+    expect(run()).toBe(0);
+    expect(readFileSync(yaml, "utf8")).toBe(mixed);
+    expect(run("--left")).toBe(0);
+    expect(run("--undo")).toBe(0);
+    expect(run("--left")).toBe(1);
+    expect(readFileSync(yaml, "utf8")).toBe(personal);
+  });
+
+  test("skipping pnpm never moves a symlink to a matching file", () => {
+    const { home, yaml, run } = macHome();
+    const target = join(home, "my-config.yaml");
+    write(target, "minimumReleaseAge: 4320 # Hedge package-age\n");
+    mkdirSync(dirname(yaml), { recursive: true });
+    symlinkSync(target, yaml);
+    expect(run("--skip-pnpm")).toBe(0);
+    expect(run()).toBe(0);
+    expect(readFileSync(yaml, "utf8")).toBe(readFileSync(target, "utf8"));
+    expect(readdirSync(dirname(yaml))).toEqual(["config.yaml"]);
+  });
+
+  test("a linked opt-out directory cannot trigger a backup or disable pnpm", () => {
+    const { home, yaml, run } = macHome();
+    expect(run()).toBe(0);
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    symlinkSync(home, join(home, ".config/hedge/skip-pnpm-package-age"));
+    expect(() => run("--skip-pnpm")).toThrow();
+    expect(existsSync(yaml)).toBe(true);
+  });
+
+  test("the Mac switch never moves a custom XDG config or opts Linux out", () => {
+    const { home } = macHome();
+    const xdgConfigHome = join(home, "custom");
+    const inputs = { home, xdgConfigHome, print: () => {} };
+    const path = join(xdgConfigHome, "pnpm/config.yaml");
+    const text = "minimumReleaseAge: 4320 # Hedge package-age\n";
+    write(path, text);
+    expect(packageAgeCommand(["--skip-pnpm"], { ...inputs, platform: "darwin" })).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe(text);
+    const linux = { home, platform: "linux" as const, print: () => {} };
+    expect(() => packageAgeCommand(["--skip-pnpm"], linux)).toThrow();
+    expect(packageAgeCommand([], linux)).toBe(0);
+    expect(readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")).toBe(text);
   });
 
   test("finds pnpm's config where pnpm reads it on a Mac", () => {

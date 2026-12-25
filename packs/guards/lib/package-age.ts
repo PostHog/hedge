@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cannotTell } from "../../../src/pack/types.ts";
 
@@ -87,16 +87,35 @@ function removeAge(config: Config, write: boolean): boolean | undefined {
   return true;
 }
 
+function backUpPnpm(inputs: PackageAgeInputs): void {
+  const { path } = pnpm({ ...inputs, xdgConfigHome: undefined });
+  const file = lstatSync(path, { throwIfNoEntry: false });
+  if (!file) return;
+  const standard = pnpm({ ...inputs, home: realpathSync(inputs.home), xdgConfigHome: undefined });
+  if (!file.isFile() || file.nlink !== 1 || realpathSync(path) !== standard.path || !readFileSync(path).equals(Buffer.from(yamlAge + "\n"))) {
+    inputs.print(`Kept ${path}. Hedge only backs up its own unchanged file. A sandbox that blocks this file may still stop pnpm.`);
+    return;
+  }
+  const backup = join(mkdtempSync(join(dirname(path), "hedge-backup-")), "config.yaml");
+  renameSync(path, backup);
+  inputs.print(`Moved ${path} to ${backup}.`);
+}
+
 export function packageAgeCommand(args: string[], inputs: PackageAgeInputs): number {
-  if (args.length > 1 || (args.length === 1 && !["--check", "--left", "--undo"].includes(args[0]!))) throw new Error("usage: hedge package-age [--check|--left|--undo]");
+  const action = args[0];
+  const mac = inputs.platform === "darwin";
+  const flags = ["--check", "--left", "--undo"];
+  if (mac) flags.push("--skip-pnpm", "--include-pnpm");
+  if (args.length > 1 || (action !== undefined && !flags.includes(action))) throw new Error(`usage: hedge package-age [${flags.join("|")}]`);
+
   const configs = [pnpm(inputs), bun(inputs)];
-  if (args[0] === "--left") {
+  if (action === "--left") {
     try {
       const owned = configs.map((config) => removeAge(config, false));
       return owned.includes(undefined) ? cannotTell : owned.includes(true) ? 0 : 1;
     } catch { return cannotTell; }
   }
-  if (args[0] === "--undo") {
+  if (action === "--undo") {
     for (const config of configs) {
       const removed = removeAge(config, true);
       if (removed === undefined) return cannotTell;
@@ -104,11 +123,31 @@ export function packageAgeCommand(args: string[], inputs: PackageAgeInputs): num
     }
     return 0;
   }
-  const verdicts = configs.map(judge);
-  if (args[0] === "--check") return verdicts.every((verdict) => verdict.state === "set") ? 0 : 1;
+
+  const skip = join(inputs.home, ".config/hedge/skip-pnpm-package-age");
+  const marker = mac ? lstatSync(skip, { throwIfNoEntry: false }) : undefined;
+  if (marker && !marker.isDirectory()) throw new Error(`Expected a directory at ${skip}.`);
+  if (action === "--skip-pnpm") {
+    if (!marker) mkdirSync(skip, { recursive: true });
+    try {
+      backUpPnpm(inputs);
+    } catch (error) {
+      if (!marker) rmdirSync(skip);
+      throw error;
+    }
+    inputs.print("Hedge will skip pnpm on this Mac. Projects without their own rule lose Hedge's three-day minimum.");
+    return 0;
+  }
+  if (action === "--include-pnpm") {
+    if (marker) rmdirSync(skip);
+    inputs.print("Hedge will manage pnpm again the next time the package-age workflow runs.");
+    return 0;
+  }
+  const verdicts = (marker ? [bun(inputs)] : configs).map(judge);
+  if (action === "--check") return verdicts.every((verdict) => verdict.state === "set") ? 0 : 1;
   const unsafe = verdicts.filter(({ state }) => state === "unsafe");
   if (unsafe.length) {
-    for (const { config } of unsafe) inputs.print(`Kept both configs as they are. Hedge cannot safely add ${config.key} to ${config.path}. Check the file and try again.`);
+    for (const { config } of unsafe) inputs.print(`Kept the configs as they are. Hedge cannot safely add ${config.key} to ${config.path}. Check the file and try again.`);
     return 1;
   }
   const added: Config[] = [];
