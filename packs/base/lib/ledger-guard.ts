@@ -42,8 +42,8 @@ class LoopOverFolders extends Error {
   override message = "too many directory changes";
 }
 // The guard reads a folder that is written out in full, so this text names only that form.
-const writeFoldersOut = "It cannot tell where a `cd` that a loop repeats ends up. Write each folder out by name instead of using a loop or a variable, "
-  + "such as `(cd packages/api && ./check); (cd packages/web && ./check)`, with at most 20 folders in one command. Keep what the loop does when a folder fails. ";
+const writeFoldersOut = "It cannot tell where a `cd` that a loop repeats ends up. If the loop visits separate folders, write each one out by name instead of using a loop or a variable, "
+  + "such as `(cd packages/api && ./check); (cd packages/web && ./check)`, with at most 20 folders in one command. Join them with `&&` if the first failure must end the command. ";
 export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `
   + (error instanceof LoopOverFolders ? `${writeFoldersOut}If that is refused too, stop and report this to ${machinePerson}.` : `Stop and report this to ${machinePerson}.`);
 
@@ -1180,7 +1180,8 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   const dirTargets = globDirTargets(home, state).map((dir) => ({ dir, path: toTargetPath(dir) }));
   const startDirs = [...new Set([resolve(cwd), resolvedPath(cwd, state)])];
   const seenDirs = new Set<string>(startDirs);
-  const tooManyDirs = () => commands.some(({ name, inLoop }) => inLoop && /^(?:cd|pushd|popd)$/.test(basename(name))) ? new LoopOverFolders() : new Error("too many directory changes");
+  let lastCd: Command | undefined;
+  const tooManyDirs = () => lastCd?.inLoop ? new LoopOverFolders() : new Error("too many directory changes");
   const noteDir = (target: Set<string>, dir: string) => {
     if (!seenDirs.has(dir)) {
       if (seenDirs.size >= maxTrackedDirs) throw tooManyDirs();
@@ -1191,6 +1192,7 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
     return !had;
   };
   const stepCd = (command: Command, bases: Iterable<string>, saved: Iterable<string>, savedIn: boolean, prev: Iterable<string>, prevIn: boolean) => {
+    lastCd = command;
     const next = new Set<string>();
     let hitState = false;
     const name = basename(command.name);
