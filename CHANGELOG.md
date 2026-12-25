@@ -6,6 +6,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The dream proves that it lost no useful fact
+
+- `hedge dream check <worktree>` lists the facts that changed or deleted
+  memories held and the memory no longer states. It exits 1 when one is lost,
+  or when the model did not answer.
+- `hedge dream publish` runs the same check and refuses to push a lost fact.
+  To drop one on purpose, commit its reason:
+  `hedge dream commit … --dropped "<fact id> <reason>"`.
+- The check asks your `survey` model, once for each changed note and once for
+  every 30 facts whose wording changed.
+
 ### The dream keeps what a condensed memory was for
 
 - The dream skill now says what to keep when it condenses a memory: the exact
