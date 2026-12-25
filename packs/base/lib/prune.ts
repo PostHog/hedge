@@ -1,10 +1,11 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { freeBytes } from "./disk.ts";
 import { t3StatePath } from "./t3/index.ts";
 import { underLegacyPath } from "../../../src/legacy.ts";
+import { sqlite } from "../../../src/files/sqlite.ts";
 
 export { t3StatePath };
 
@@ -227,7 +228,7 @@ export function readState(statePath: string): T3State {
   if (!existsSync(statePath)) return state;
   let db: Database | undefined;
   try {
-    db = new Database(statePath, { readonly: true });
+    db = new (sqlite().Database)(statePath, { readonly: true });
     const v2 = hasTable(db, "orchestration_v2_projection_threads");
     const rows = v2 ? orchestrationRows(db) : legacyRows(db);
     const lineage = v2 ? readLineage(db) : new Map<string, LineageNode>();

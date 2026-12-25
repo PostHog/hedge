@@ -1,11 +1,10 @@
-import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
-import { inflateSync } from "node:zlib";
 import { engineSettings, packName, parseManifest, sourceName } from "./manifest.ts";
 import { isT3Slug } from "./t3-slug.ts";
 import type { PackManifest } from "./types.ts";
+import { sha256 } from "../files/digest.ts";
 
 export type FileMode = "100644" | "100755";
 export type TreeEntry = { path: string; mode: string; size: number };
@@ -87,7 +86,7 @@ export function fetchDestination(value: string): string {
 
 export const fetchedAsNamed = (repo: string) => validateRemoteRepo(repo).ok || (isAbsolute(repo) && !/\s/.test(repo) && normalize(repo) === repo);
 
-export const repoHash = (repoKey: string) => createHash("sha256").update(repoKey).digest("hex");
+export const repoHash = (repoKey: string) => sha256(repoKey);
 
 export const isFullCommitSha = (ref: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(ref);
 
@@ -297,7 +296,7 @@ function pngSize(bytes: Bytes): Dimensions {
   const expected = pngExpectedBytes(size!.width, size!.height, interlace, channels * bitDepth);
   let inflated: Buffer;
   try {
-    inflated = inflateSync(Buffer.concat(idats), { maxOutputLength: expected + 1 });
+    inflated = process.getBuiltinModule("node:zlib").inflateSync(Buffer.concat(idats), { maxOutputLength: expected + 1 });
   } catch {
     throw new ImageProblem("has invalid or oversized PNG image data");
   }

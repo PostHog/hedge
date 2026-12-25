@@ -6,6 +6,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Hooks answer faster on every tool call
+
+- Hooks that a pack source brings start at the same time. Before, each one
+  waited for the hook before it. Their answers still merge in name order.
+- The guards read the review budget code only when a command pushes. Hashing,
+  SQLite, `flock` and child processes load on first use.
+- No guard rule changed.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or

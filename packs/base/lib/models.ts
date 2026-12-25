@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { costThread, mapsSessions, recordSession, sessionPlace } from "./cost-log.ts";
@@ -49,7 +48,7 @@ export function leanClaude(argv: string[], home: string, env: Env, cwd: string):
   const settings = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as { env?: Env; apiKeyHelper?: unknown } : {};
   const [binary = "claude", ...rest] = argv;
   const keyHelper = typeof settings.apiKeyHelper === "string" ? ["--settings", JSON.stringify({ apiKeyHelper: settings.apiKeyHelper })] : [];
-  const session = randomUUID();
+  const session = crypto.randomUUID();
   try {
     if (mapsSessions(home)) recordSession(home, env, { at: Date.now(), provider: "claude", session, ...sessionPlace(cwd, env) });
   } catch {}

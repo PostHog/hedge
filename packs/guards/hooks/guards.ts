@@ -5,11 +5,10 @@ import { installedOwners } from "../lib/allowlist.ts";
 import { downloadRisk } from "../lib/download.ts";
 import { encodedCodeRisk } from "../lib/encoded.ts";
 import { allowRuleList, ghRisk, ownerList } from "../lib/gh.ts";
-import { gitRisk, repoList, workflowOffPush } from "../lib/git.ts";
+import { gitRisk, pushesIn, repoList, workflowOffPush } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
 import { levelChainRisk } from "../lib/level.ts";
 import { guardSettingRisk } from "../../base/lib/guard-setting.ts";
-import { carryRisk } from "../lib/carry.ts";
 import { roundRisk } from "../lib/round.ts";
 import { shellCommand, shellRefusal, shellTools } from "../../base/lib/shell-words.ts";
 
@@ -74,8 +73,14 @@ export function guard(call: ToolCall, home: string, root = "/"): Answer | undefi
 export async function guardCall(call: ToolCall, home: string, root = "/"): Promise<Answer | undefined> {
   const { refused, command, cwd, off } = checkedCall(call, home, root);
   if (!command || !cwd) return refused;
-  const risk = await carryRisk(command, cwd, home, off).catch(() => undefined);
+  const risk = await pushRisk(command, cwd, home, off).catch(() => undefined);
   return risk ? deny(risk) : undefined;
+}
+
+async function pushRisk(command: string, cwd: string, home: string, off?: string): Promise<string | undefined> {
+  if (!pushesIn(command, cwd).length) return undefined;
+  const { carryRisk } = await import("../lib/carry.ts");
+  return carryRisk(command, cwd, home, off);
 }
 
 async function answer(input: string, home: string): Promise<Answer | undefined> {

@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { sha256 } from "../../../src/files/digest.ts";
 
 export type Provenance = { commit: string; exitCode: 0; startedAt: string; finishedAt: string; cwd: string };
 export type RunRecord = { command: string[]; provenance?: Provenance };
@@ -30,7 +30,7 @@ export async function runRecordOf(evidence: string, bytes?: Buffer): Promise<Run
     if (!isCommand(record?.command)) return undefined;
     const provenance = provenanceOf(record, commit);
     if (provenance === false) return undefined;
-    if (createHash("sha256").update(bytes ?? await readFile(evidence)).digest("hex") !== match[1]) return undefined;
+    if (sha256(bytes ?? await readFile(evidence)) !== match[1]) return undefined;
     return { command: record.command, ...provenance ? { provenance } : {} };
   } catch { return undefined; }
 }

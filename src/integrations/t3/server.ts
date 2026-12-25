@@ -1,8 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { platform } from "node:process";
+import process, { platform } from "node:process";
 
 export type T3ServerCommand = { command: string; args: string[] };
 export type T3Server = { origin: string; wsUrl: string; cli: T3ServerCommand };
@@ -15,6 +14,7 @@ export type RunT3Cli = (server: T3Server, args: string[]) => T3CliResult | Promi
 
 const scriptArg = /^(\/.*?\.[cm]?js)(?:\s|$)/;
 const orchestrationProtocol = "2";
+const spawnSync: SpawnT3Cli = (command, args, options) => process.getBuiltinModule("node:child_process").spawnSync(command, args, options);
 
 export function t3AuthHeaders(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}`, "x-t3-orchestration-protocol": orchestrationProtocol };
@@ -66,7 +66,7 @@ function darwinServerCommand(pid: number): T3ServerCommand | undefined {
 }
 
 function ps(pid: number, column: "comm" | "args"): string | undefined {
-  const result = spawnSync("ps", ["-p", String(pid), "-o", `${column}=`], { encoding: "utf8" });
+  const result = process.getBuiltinModule("node:child_process").spawnSync("ps", ["-p", String(pid), "-o", `${column}=`], { encoding: "utf8" });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
 
@@ -88,7 +88,7 @@ function scriptArgs(candidate: string): string[] {
 
 const defaultCliTimeoutMs = 10_000;
 
-export function t3CliRunner({ timeoutMs = defaultCliTimeoutMs, spawn = spawnSync as SpawnT3Cli }: { timeoutMs?: number; spawn?: SpawnT3Cli } = {}): RunT3CliSync {
+export function t3CliRunner({ timeoutMs = defaultCliTimeoutMs, spawn = spawnSync }: { timeoutMs?: number; spawn?: SpawnT3Cli } = {}): RunT3CliSync {
   return (server, argv) => {
     const { command, args } = server.cli;
     const env = args.length ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;

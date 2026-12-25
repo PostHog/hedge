@@ -1,4 +1,3 @@
-import { dlopen, FFIType } from "bun:ffi";
 import { closeSync, constants, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -11,6 +10,7 @@ const pollMs = 250;
 let libc: ReturnType<typeof openLibc> | undefined;
 
 function openLibc() {
+  const { dlopen, FFIType } = process.getBuiltinModule("bun:ffi") as typeof import("bun:ffi");
   return dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });
 }
 

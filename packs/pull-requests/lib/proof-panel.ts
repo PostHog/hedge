@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -8,8 +7,9 @@ import { readJson, roundId, storeCapturedFindings, writeJson, type ProofIdentity
 import { askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, reviewerRow, roleRow, sameFamilyRow, securityRow, type Family, type Usage } from "./proof-models.ts";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { baseRule, capped, diffCap, plainDiff, reviewedDiff } from "./proof-review.ts";
-import { quote } from "../../hub/lib/machine.ts";
+import { quote } from "../../../src/adapters/jobs/launcher.ts";
 import type { ReviewLevel } from "./review-level.ts";
+import { sha256 } from "../../../src/files/digest.ts";
 
 type Lane = "review" | "fresh-eyes" | "security" | "anti-overengineering";
 type LensSpec = { title: string; lane: Lane; context: boolean };
@@ -376,7 +376,7 @@ const stuckLock = (path: string) => `The lock ${path} is stuck: its holder is go
 type Guarded = { lock?: string; stuck: boolean };
 
 async function guard(path: string, text: string, holder: Holder, owner: LockOwner): Promise<Guarded> {
-  const first = `${path}.reclaim-${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
+  const first = `${path}.reclaim-${sha256(text).slice(0, 16)}`;
   let generation = 1;
   for (let attempt = 0; attempt < lockAttempts && generation <= guardGenerations; attempt++) {
     const lock = generation === 1 ? first : `${first}.${generation}`;

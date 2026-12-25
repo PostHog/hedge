@@ -1,9 +1,8 @@
-import { randomBytes } from "node:crypto";
 import { open, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 export async function writePrivateFile(path: string, content: string) {
-  const temporary = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString("hex")}`);
+  const temporary = join(dirname(path), `.${basename(path)}.${crypto.getRandomValues(Buffer.alloc(6)).toString("hex")}`);
   const file = await open(temporary, "wx", 0o600);
   let renamed = false;
   try {

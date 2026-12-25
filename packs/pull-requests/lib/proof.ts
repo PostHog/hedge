@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
@@ -9,7 +8,6 @@ import type { Family, Usage } from "./proof-models.ts";
 import { quietReason, type DeltaKind, type QuietStep, type SameTree } from "./proof-delta.ts";
 import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts";
 import { isProductionFile } from "./proof-checkout.ts";
-import { panelOutcome, unansweredPanelCause } from "./proof-panel.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
 import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, shorthandSeverity, statedSeverity, numbersPast, spans, triageRule, unanswered, unlistedKnown } from "./proof-findings.ts";
@@ -19,6 +17,9 @@ import type { CiPolicy } from "./pr-ci.ts";
 import { capOf, isPin, type Level, type Pin, type ReadLimits } from "./review-level.ts";
 import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
 import type { Mode } from "./mode.ts";
+import { sha256 } from "../../../src/files/digest.ts";
+
+const proofPanel = () => import("./proof-panel.ts");
 
 export type ProofIdentity = { repository: string; pr: number; commit: string };
 const sha = /^[0-9a-f]{40}$/;
@@ -71,7 +72,7 @@ export function isScreenshot(path: string, bytes: Buffer): boolean {
 
 export const uiWalkRule = "A UI walk keeps only screenshots of the running app";
 
-export const proofName = (source: string, bytes: Buffer) => createHash("sha256").update(bytes).digest("hex") + extname(source).toLowerCase();
+export const proofName = (source: string, bytes: Buffer) => sha256(bytes) + extname(source).toLowerCase();
 
 export async function saveProof(home: string, identity: ProofIdentity, source: string, kind?: string): Promise<string> {
   const bytes = await readFile(source);
@@ -324,7 +325,7 @@ async function closingRead(home: string, identity: ProofIdentity, read: Finished
   return closingEvidence(latest, external);
 }
 
-const evidenceDigest = (evidence: string) => createHash("sha256").update(evidence).digest("hex");
+const evidenceDigest = (evidence: string) => sha256(evidence);
 
 async function closingEvidence(latest: StoredReview, external?: Permit["external"]): Promise<Closing> {
   const read = latest.name;
@@ -415,7 +416,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (!fromLatest && base !== starts[1]?.commit) throw new Error(`Final read base must be the latest reviewed commit ${latest.commit}${starts[1] ? `, the latest reviewed commit on HEAD's history ${starts[1].commit}` : ""}, or a clean base merge the gate carried it to`);
     const offPanel = !fromLatest && finished.find((review) => review.panel && !onHistory?.(review.commit));
     if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. Ask the user how to review this PR again`);
-    const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
+    const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await (await proofPanel()).panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
     const belowConflict = carryBelowConflict(fromHead, walk, baseMerge);
     const conflictRead = belowConflict.carried && onHistory?.(base) !== false;
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
@@ -499,7 +500,7 @@ async function nextRound(reviews: string) {
 }
 
 type Claim = { repository: string; pr: number };
-const claimPath = (home: string, answer: HeardAnswer) => join(ledgerRoot(home), "claims", `${createHash("sha256").update(`${answer.thread}/${answer.message}`).digest("hex")}.json`);
+const claimPath = (home: string, answer: HeardAnswer) => join(ledgerRoot(home), "claims", `${sha256(`${answer.thread}/${answer.message}`)}.json`);
 
 async function requireFinished(reviews: string, round: number) {
   try { await access(join(reviews, String(round - 1), "findings.md")); }
@@ -667,8 +668,8 @@ export async function unansweredFinalRead(directory: string, head: ProofIdentity
   if (reservation?.round !== "final" || await hasFindings(directory)) return undefined;
   if (override && reservation.commit === head.commit) requireActiveRound(reservation);
   if (reservation.confirmation !== true && (pendingOwner(reservation) !== "hedge" || reservation.commit === head.commit)) return undefined;
-  if (await panelOutcome(directory) === "none") return { cause: reservation.lastFailure };
-  const cause = await unansweredPanelCause(directory);
+  if (await (await proofPanel()).panelOutcome(directory) === "none") return { cause: reservation.lastFailure };
+  const cause = await (await proofPanel()).unansweredPanelCause(directory);
   return cause === undefined ? undefined : { cause };
 }
 
@@ -754,7 +755,7 @@ export async function finishReview(home: string, identity: ProofIdentity, round:
   if (!bytes.toString().trim()) throw new Error(`${findings} is empty. Save the reviewer's findings, or "No findings." when it found none`);
   const directory = await roundDirectory(home, identity, round);
   if ((await requireReservation(directory)).closing === true) throw new Error(`Round ${round} is a closing read, and only hedge captures its reviewers' answers. Run hedge proof review --scope final again on its commit`);
-  if (await panelOutcome(directory) !== "none") throw new Error(`Round ${round} is a panel round, and Hedge saves its findings once every lens is done. Rerun its failed lenses with hedge proof review, or wait for the running ones with hedge proof review --wait. For a PR that the user's rules exempt from the swarm, record hedge proof gap --kind panel --reason <the exception> instead`);
+  if (await (await proofPanel()).panelOutcome(directory) !== "none") throw new Error(`Round ${round} is a panel round, and Hedge saves its findings once every lens is done. Rerun its failed lenses with hedge proof review, or wait for the running ones with hedge proof review --wait. For a PR that the user's rules exempt from the swarm, record hedge proof gap --kind panel --reason <the exception> instead`);
   await storeFindings(directory, identity, round, bytes, reviewer.trim(), "author");
   return directory;
 }
@@ -1023,7 +1024,7 @@ type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Deci
 type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string }; condition?: Condition; kept?: string };
 
 function gapRef(kind: string, gap: Gap) {
-  const id = createHash("sha256").update(JSON.stringify([kind, gap.commit, gap.recordedAt, gap.reason])).digest("hex").slice(0, 16);
+  const id = sha256(JSON.stringify([kind, gap.commit, gap.recordedAt, gap.reason])).slice(0, 16);
   return kind + " (" + id + ")";
 }
 
@@ -1204,7 +1205,7 @@ async function finishedReviewsIn(reviews: string, purpose: ReviewPurpose = "cove
     }
     if (purpose === "coverage" && reservation.confirmation === true && (!hedgeCaptured || typeof reservation.reviewer !== "string" || !reservation.reviewer.trim() || !(await savedFindings(directory))?.trim())) continue;
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
-    const panel = await panelOutcome(directory);
+    const panel = await (await proofPanel()).panelOutcome(directory);
     const counted = (panel === "none" && (reservation.closing !== true || hedgeCaptured)) || (panel === "finished" && hedgeCaptured);
     if (findings && counted) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase });
   }

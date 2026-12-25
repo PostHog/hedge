@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { dispatch, type HookResult, runInProcessWithin } from "./run.ts";
+import { dispatch, type HookResult, type RunHook, runInProcessWithin } from "./run.ts";
 import { guard, type HookEvent } from "./secret-guard.ts";
 
 const temp = tempDirs();
@@ -702,6 +702,28 @@ describe("hook runner", () => {
     const contexts = JSON.parse(stdout).hookSpecificOutput.additionalContext.split("\n\n");
     expect(contexts.map((context: string) => context.split(" ").slice(0, 2))).toEqual([["claude", "{}"], ["claude", "{}"], ["claude", "{}"], ["claude", "{}"], ["claude", "{}"]]);
     expect(contexts.map((context: string) => Number(context.split(" ")[2]))).not.toContain(process.pid);
+  });
+
+  test("starts every hook with its own process before the first hook ends, and still answers in name order", async () => {
+    const started: string[] = [];
+    const outside = ["b-outside.ts", "d-outside.ts"];
+    let release = () => {};
+    const bothStarted = new Promise<void>((resolve) => { release = resolve; });
+    const run: RunHook = Object.assign(async (path: string) => {
+      const name = basename(path);
+      started.push(name);
+      if (outside.every((each) => started.includes(each))) release();
+      await bothStarted;
+      return ok(JSON.stringify(preToolUse({ additionalContext: name })));
+    }, { inOwnProcess: (path: string) => outside.includes(basename(path)) });
+    const { stdout } = await dispatch(dirWith("a.ts", "b-outside.ts", "c.ts", "d-outside.ts"), "claude", "{}", run);
+    expect(JSON.parse(stdout).hookSpecificOutput.additionalContext.split("\n\n")).toEqual(["a.ts", "b-outside.ts", "c.ts", "d-outside.ts"]);
+    expect(started).toEqual(["b-outside.ts", "d-outside.ts", "a.ts", "c.ts"]);
+  });
+
+  test("a block from a hook with its own process still wins when the others allow", async () => {
+    const run = Object.assign(scripted({ "a.ts": ok(JSON.stringify(preToolUse({ permissionDecision: "allow" }))), "b.ts": { code: 2, stdout: "", stderr: "no" } }), { inOwnProcess: (path: string) => path.endsWith("b.ts") });
+    expect(JSON.parse((await dispatch(dirWith("a.ts", "b.ts"), "codex", "{}", run)).stdout).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "no" });
   });
 
   const copyEngineRunner = () => {

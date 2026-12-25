@@ -6,7 +6,7 @@ import type { Hook, HookResult } from "../lib/hook.ts";
 import { redactSecrets } from "./secret-guard.ts";
 
 export type { HookResult };
-export type RunHook = (path: string, provider: string, input: string) => Promise<HookResult>;
+export type RunHook = ((path: string, provider: string, input: string) => Promise<HookResult>) & { inOwnProcess?: (path: string) => boolean };
 
 type Specific = { permissionDecision?: string; permissionDecisionReason?: string; additionalContext?: string; [key: string]: unknown };
 type Decision = { decision?: string; reason?: string; hookSpecificOutput?: Specific };
@@ -27,8 +27,10 @@ export async function dispatch(dir: string, provider: string, input: string, run
   const event = basename(dir);
   const context = event === "SessionStart" || event === "UserPromptSubmit";
   const project = context ? projectFor(input) : undefined;
-  for (const name of listHooks(dir)) {
-    const result = await run(join(dir, name), provider, input);
+  const hooks = listHooks(dir).map((name) => ({ name, path: join(dir, name) }));
+  const alongside = new Map(hooks.filter(({ path }) => run.inOwnProcess?.(path)).map(({ path }) => [path, run(path, provider, input)]));
+  for (const { name, path } of hooks) {
+    const result = await (alongside.get(path) ?? run(path, provider, input));
     results.push({ ...result, name, json: result.code === 0 ? parseDecision(result.stdout) : undefined });
   }
   const problems = results.filter((result) => result.code !== 0 && result.code !== 2).map((result) => `hedge hook ${result.name}: ${result.stderr.trim() || `exit ${result.code}`}\n`).join("");
@@ -118,7 +120,15 @@ function exportsInProcessHook(source: string) {
   }
 }
 
-export const runInProcessWithin = (root: string): RunHook => async (path, provider, input) => {
+const liesOutside = (root: string) => (path: string) => {
+  try {
+    return !isInside(root, realpathSync(path));
+  } catch {
+    return false;
+  }
+};
+
+export const runInProcessWithin = (root: string): RunHook => Object.assign(async (path: string, provider: string, input: string) => {
   try {
     const real = realpathSync(path);
     if (!isInside(root, real) || !exportsInProcessHook(readFileSync(real, "utf8"))) return await runWithBun(path, provider, input);
@@ -128,7 +138,7 @@ export const runInProcessWithin = (root: string): RunHook => async (path, provid
   } catch (error) {
     return failure(error);
   }
-};
+}, { inOwnProcess: liesOutside(root) });
 
 async function runWithBun(path: string, provider: string, input: string): Promise<HookResult> {
   const child = Bun.spawn([process.execPath, path, provider], { stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" });

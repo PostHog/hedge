@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { cannotTell } from "../../base/lib/command.ts";
 import { expandHome } from "./lessons.ts";
+import { sha256 } from "../../../src/files/digest.ts";
 
 export const loopLedgerSetting = "orchestration.loopLedger";
 export const loopsSetting = "orchestration.loops";
@@ -80,7 +80,7 @@ function highestRecorded(ledger: string, kind: Kind): number {
 }
 
 function reservations(home: string, ledger: string): string {
-  const key = createHash("sha256").update(realpathSync(ledger)).digest("hex").slice(0, 16);
+  const key = sha256(realpathSync(ledger)).slice(0, 16);
   const dir = join(home, ".local/state/hedge/loop-ids", key);
   mkdirSync(dir, { recursive: true });
   return dir;

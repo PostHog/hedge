@@ -1,9 +1,9 @@
-import { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
+import type { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { readLinkedItemText, readLinkedMessages, type LinkedTimelineItem } from "./environments.ts";
 import { t3StatePath, t3UserData } from "./server.ts";
 import type { T3Client, T3HttpClient } from "./session.ts";
+import { sqlite } from "../../files/sqlite.ts";
 
 export type PullRequestWatch = { headSha?: string; passed?: boolean; checksPending?: boolean; failedChecks?: string[]; passedChecks?: string[]; owedChecks?: string[]; awaitingApproval?: string[]; until?: string };
 export type ShellPullRequest = { repository: string; number: number; url: string; source?: string; snapshot?: { state?: string; headBranch?: string } | null; watch?: PullRequestWatch | null };
@@ -92,7 +92,7 @@ export function queuesBehindCard(mode: SendMode, text: string, target: SendTarge
 export async function sendMessage(client: Pick<T3HttpClient, "callTool">, thread: ShellThread, text: string, mode: SendMode = "auto"): Promise<SentMessage> {
   if (thread.archivedAt) throw new Error(`Thread ${thread.id} is archived. Unarchive it before you send it a message.`);
   const target = { waitsOnCard: Boolean(thread.activeRunId && thread.pendingRuntimeRequest), providerInstanceId: thread.providerInstanceId };
-  const sent = await client.callTool<SentMessage>("t3_thread_send", { threadId: thread.id, message: text, mode: queuesBehindCard(mode, text, target) ? "queue" : mode, clientRequestId: `hedge-thread-send:${randomUUID()}` });
+  const sent = await client.callTool<SentMessage>("t3_thread_send", { threadId: thread.id, message: text, mode: queuesBehindCard(mode, text, target) ? "queue" : mode, clientRequestId: `hedge-thread-send:${crypto.randomUUID()}` });
   return { threadId: sent.threadId, messageId: sent.messageId, delivery: sent.delivery };
 }
 
@@ -234,7 +234,7 @@ const resolvedSince = (statePath: string, threadId: string, after: string) =>
 
 function readResolutions(statePath: string, threadId: string): Map<string, Resolution> {
   let db: Database;
-  try { db = new Database(statePath, { readonly: true }); }
+  try { db = new (sqlite().Database)(statePath, { readonly: true }); }
   catch (error) { throw new Error(`Cannot read T3's event store at ${statePath} to tell who answered a question (${(error as Error).message})`); }
   try {
     const resolutions = db.query(`select json_extract(payload_json, '$.id') request, command_id command, json_extract(payload_json, '$.answers') answers,

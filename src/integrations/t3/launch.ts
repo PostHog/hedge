@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { ModelRow, RuntimeMode } from "../../pack/types.ts";
 import { T3Refusal, type T3Client } from "./session.ts";
 
@@ -26,7 +25,7 @@ export async function launchScratchThread(client: Pick<T3Client, "call">, launch
   const tier = await offeredTier(client, instanceId, launch.row);
   const options = [...(instance ? [{ id: instance.effort, value: launch.row.effort }] : []), ...(tier ? [{ id: "serviceTier", value: tier }] : [])];
   const { threadId } = await client.call<{ threadId: string }>("orchestration.launchThread", {
-    commandId: launch.commandId ?? randomUUID(),
+    commandId: launch.commandId ?? crypto.randomUUID(),
     ...launch.threadId ? { threadId: launch.threadId } : {},
     projectId,
     title: launch.title,

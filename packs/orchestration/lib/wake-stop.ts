@@ -1,9 +1,9 @@
-import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { matchThread, type PullRequestWatch, type ShellThread, t3StatePath, t3UserData } from "../../base/lib/t3/index.ts";
 import { subagentParent } from "../../pull-requests/lib/pr-owners.ts";
 import { isSnoozed, nestedSession, realProcesses, waits, withinDeadline, type ProcessTable, type StopHookEvent } from "./thread-waits.ts";
 import { personName } from "./prose-question.ts";
+import { sqlite } from "../../../src/files/sqlite.ts";
 
 export type WakeStopOptions = { home: string; threadId: string | undefined; shell: () => Promise<{ threads: ShellThread[] }>; processes?: ProcessTable; now?: () => number; deadline?: () => Promise<void> };
 
@@ -32,7 +32,7 @@ const claudeWakesOnEnd = (event: StopHookEvent) => Boolean(event.background_task
 function hasScheduledCheck(home: string, threadId: string): boolean {
   const path = t3StatePath(t3UserData(home));
   if (!existsSync(path)) return false;
-  const db = new Database(path, { readonly: true });
+  const db = new (sqlite().Database)(path, { readonly: true });
   try {
     return db.query<{ next: string }, [string]>("select next_run_at next from scheduled_tasks where thread_id = ? and enabled = 1 and next_run_at is not null")
       .all(threadId).some(({ next }) => writtenByT3(next));
