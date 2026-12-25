@@ -41,5 +41,8 @@ test("a new base runs the whole CI again, with the required `test` pending from 
   expect(ci).toMatchObject({ if: "github.event.changes.base != null", uses: "./.github/workflows/ci.yml" });
   expect(retest).toMatchObject({ name: "${{ github.event.changes.base && 'test' }}", if: "github.event.changes.base != null" });
   expect(retest!.needs).toBeUndefined();
-  expect(retest!.steps).toEqual(read("ci.yml").jobs.test!.steps);
+  // One job without the shards, because a job that waits for others shows no pending check.
+  const { unit, static: checks } = read("ci.yml").jobs;
+  const whole = unit!.steps.map((step) => (step.run ? { ...step, run: step.run.replace(/ --shard=.*/, "") } : step));
+  expect(retest!.steps).toEqual([...whole, ...checks!.steps.filter((step) => !whole.some((other) => Bun.deepEquals(other, step)))]);
 });
