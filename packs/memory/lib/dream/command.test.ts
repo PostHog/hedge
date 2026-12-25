@@ -55,6 +55,8 @@ function io(home: string, fields: Partial<DreamIo> = {}) {
     git: async () => ok(),
     analyst: () => analyst,
     checker: () => async () => ({ verdict: "confirmed", reason: "", evidence: "", correction: "" }),
+    factReader: () => async () => ({ facts: [] }),
+    factFinder: () => async () => ({ places: [] }),
     launch: async (title, prompt) => (launched.push({ title, prompt }), "thread-1"),
     ...fields,
   };

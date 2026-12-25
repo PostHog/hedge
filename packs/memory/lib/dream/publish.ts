@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { secretKinds } from "../../../base/hooks/secret-guard.ts";
 import type { Result } from "../../../hub/lib/process.ts";
+import type { CheckResult } from "./check.ts";
 import { onceMoreOnSigningTimeout, signingTimedOut } from "./signing.ts";
 import { removeDreamWorktree, sameRepo } from "./worktree.ts";
 
@@ -49,7 +50,7 @@ async function outgoingProblem(must: Must, subtree: string, base: string, head: 
   return kinds.size ? `the commits hold a secret (${[...kinds].join(", ")}), in this or an earlier commit. Remove it and rewrite the commits.` : undefined;
 }
 
-export async function publish(worktree: string, subtree: string, memory: string, dreams: string, git: (args: string[]) => Promise<Result>): Promise<Published> {
+export async function publish(worktree: string, subtree: string, memory: string, dreams: string, git: (args: string[]) => Promise<Result>, check: () => Promise<CheckResult>): Promise<Published> {
   const g: Git = (...args) => git(["-C", worktree, ...args]);
   const must: Must = async (...args) => {
     const answer = await g(...args);
@@ -88,6 +89,8 @@ export async function publish(worktree: string, subtree: string, memory: string,
       refused = `cannot check the outgoing commits: ${(error as Error).message}.`;
     }
     if (refused) return { code: 1, message: refused };
+    const facts = await check();
+    if (facts.code) return { code: 1, message: `the changed notes lost facts, or some were not checked.\n${facts.lines.join("\n")}\nRestore each lost fact, or commit its reason with --dropped, then publish again.` };
     if ((await g("push", "--quiet", "origin", `${head}:refs/heads/main`)).code === 0) return { code: 0, message: `pushed ${head.slice(0, 7)} to main.${await removeDreamWorktree(worktree, memory, head, dreams, git)}` };
   }
   return { code: 1, message: `the push failed ${attempts} times; another machine kept pushing first. Publish again.` };

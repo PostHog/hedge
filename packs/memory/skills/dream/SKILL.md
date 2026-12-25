@@ -117,7 +117,21 @@ the person reviews change by change and merges.
    check in **Fix** when wording cannot stop it; sharpen the index line of one
    that recurs unopened; delete one that nobody read.
 
-6. **Commit** each change on its own with `hedge dream commit`, run in
+6. **Check** that nothing useful got lost: run `hedge dream check <worktree>`.
+   It lists the facts in the old text of each note you changed or deleted, and
+   prints each one that the memory no longer states, with an id. For each:
+   - restore it, in this note or the one that took it over, or
+   - when a session, the code, or the machines show that it is wrong or no
+     longer matters, give that evidence to the commit of its change:
+     `--dropped "<id> <reason>"`. Room is no reason. Condense other text.
+
+   Run it again after the last commit. When it names a fact of a change you
+   already committed, run `hedge dream commit` with the same file and
+   `--dropped`: it records the reason in a commit of its own. A **Not checked**
+   line says why: run it again when the model did not answer, and restore a
+   file that is no Markdown note. Done when it exits 0 after the last commit.
+
+7. **Commit** each change on its own with `hedge dream commit`, run in
    `<worktree>`:
 
    ```sh
@@ -138,16 +152,18 @@ the person reviews change by change and merges.
    so name a new memory after its main topic. Done when `git status` in
    `<worktree>` is clean.
 
-7. **Sort** the changes for the person. They decide only two things: whether
+8. **Sort** the changes for the person. They decide only two things: whether
    something enters memory, and whether a problem gets fixed.
-   - **Needs your call**: each new rule that enters memory, and each deletion
-     of a memory that might still matter. At most 7, the ones with the most
-     sessions first; leave the rest for a later night.
+   - **Needs your call**: each new rule that enters memory, each fact
+     dropped with a reason, and each deletion of a memory that might still
+     matter. At most 7, the ones with the most sessions first; leave the rest
+     for a later night.
    - **Mechanical**: condenses, moves, merges, and budget work.
    - **Fix**: the 3 to 5 tool problems with the most sessions or importance 3.
 
-8. **Report.** Write `dreams/<date>.md` with the body below and commit it
-   last. Push the branch and open a draft PR on the memory repo titled
+9. **Report.** Write `dreams/<date>.md` with the body below and commit it
+   last. Run `hedge dream check <worktree>` once more, and push only when it
+   exits 0. Then push the branch and open a draft PR on the memory repo titled
    `Dream <date>` with the same body:
    `gh pr create --draft --repo <memory.repo> --head dream/<date> --title "Dream <date>" --body-file dreams/<date>.md`.
    When no step made a change, open nothing. Number the changes in commit
@@ -173,7 +189,7 @@ the person reviews change by change and merges.
    sessions line. Done when the PR is open and its body reads in a minute:
    one line per item, no paragraphs.
 
-9. **Reply** with the PR link and the same body.
+10. **Reply** with the PR link and the same body.
 
 ## Condense
 

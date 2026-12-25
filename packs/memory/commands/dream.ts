@@ -9,6 +9,7 @@ import { withoutMacNodes } from "../../hub/lib/hub-transport.ts";
 import { devboxesOf, quote, shellLimitMs } from "../../hub/lib/machine.ts";
 import { modelAnalyst, modelAsk } from "../lib/dream/analyze.ts";
 import { checkerPrompt, checkerSchema, type Verdict } from "../lib/dream/audit.ts";
+import { finderPrompt, finderSchema, readerPrompt, readerSchema } from "../lib/dream/check.ts";
 import { boundedSpawn } from "../lib/dream/spawn.ts";
 import { dreamCommand, dreamPeers, type DreamIo } from "../lib/dream/command.ts";
 
@@ -38,6 +39,8 @@ const io: DreamIo = {
   git: (args) => capture(["git", ...args], { timeoutMs: shellLimitMs }),
   analyst: () => modelAnalyst(modelFor("lookup", env), home, env, boundedSpawn()),
   checker: () => modelAsk<Verdict>(modelFor("survey", env), home, env, boundedSpawn(), checkerPrompt, checkerSchema),
+  factReader: () => modelAsk(modelFor("survey", env), home, env, boundedSpawn(), readerPrompt, readerSchema),
+  factFinder: () => modelAsk(modelFor("survey", env), home, env, boundedSpawn(), finderPrompt, finderSchema),
   launch: (title, prompt) => withT3Session((client) => launchScratchThread(client, { title, prompt, row: modelFor("implementation", env) }), { home, scopes: ["orchestration:read", "orchestration:operate"] }),
 };
 
