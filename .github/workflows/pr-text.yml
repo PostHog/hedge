@@ -25,10 +25,10 @@ jobs:
     uses: ./.github/workflows/ci.yml
     secrets:
       FLEET_PRIVACY_DENYLIST: ${{ secrets.FLEET_PRIVACY_DENYLIST }}
-  # Reports that run under the required name. On a text edit the name must differ: GitHub counts a skipped required check
-  # as passed, so a skipped `test` here would hide a failed one.
+  # Reports that run under the required name. GitHub counts a skipped required check as passed, so a job that a text edit
+  # skips must not be called `test`. GitHub shows a skipped job under its unevaluated name.
   new-base-gate:
-    name: ${{ github.event.changes.base != null && 'test' || 'new-base-gate' }}
+    name: ${{ github.event.changes.base && 'test' }}
     if: always() && github.event.changes.base != null
     needs: new-base
     runs-on: ubuntu-latest

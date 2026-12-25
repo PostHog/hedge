@@ -18,7 +18,7 @@ test("a new base runs the whole CI again and reports as `test`, a name no skippe
   expect(Object.keys(rest)).toEqual(["text"]);
   expect(ci).toMatchObject({ if: "github.event.changes.base != null", uses: "./.github/workflows/ci.yml" });
   expect(gate).toMatchObject({
-    name: "${{ github.event.changes.base != null && 'test' || 'new-base-gate' }}",
+    name: "${{ github.event.changes.base && 'test' }}",
     if: "always() && github.event.changes.base != null",
     needs: "new-base",
   });
