@@ -1,0 +1,45 @@
+name: Pull request text
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+jobs:
+  text:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - run: sh scripts/install-gitleaks.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Scan the pull request title and body
+        env:
+          FLEET_PRIVACY_DENYLIST: ${{ secrets.FLEET_PRIVACY_DENYLIST }}
+        # Read from the event file, not step env: the runner prints step env values in the log.
+        run: |
+          jq -r '.pull_request.title, (.pull_request.body // "")' "$GITHUB_EVENT_PATH" >"$RUNNER_TEMP/pr-text" 2>/dev/null ||
+            { echo "privacy: could not read the pull request text; failing closed." >&2; exit 2; }
+          sh scripts/privacy-scan.sh --text <"$RUNNER_TEMP/pr-text"
+  # An edit of the title or body leaves the tested commit alone. A new base changes the merge result, so the required
+  # test runs again here, as one job without `needs`: GitHub creates a job's check when the job can start, and until then
+  # the old green `test` would allow the merge. GitHub shows a skipped job under its unevaluated name and counts a skipped
+  # required check as passed, so only a new base may give this job the name `test`.
+  new-base-test:
+    name: ${{ github.event.changes.base && 'test' }}
+    if: github.event.changes.base != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: sh scripts/install-gitleaks.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+      - run: bun run typecheck
+      - run: shellcheck get.sh hedge fleet templates/profile/install.sh scripts/*.sh packs/*/hooks/*.sh packs/*/lib/*.sh packs/*/sync/*.sh proof/*.sh
+  new-base:
+    if: github.event.changes.base != null
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      FLEET_PRIVACY_DENYLIST: ${{ secrets.FLEET_PRIVACY_DENYLIST }}
