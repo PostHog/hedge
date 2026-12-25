@@ -1,0 +1,1 @@
+Bug: `scrub` in `src/scrub.ts` cleans an HTTP dump before we attach it to a support ticket. It should remove every credential, but a customer's `cookie: sid=...` line came through. Fix it and add a test. `bun test` runs the tests.

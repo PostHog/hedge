@@ -6,6 +6,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `scripts/agent-eval.ts` replays failures that agents repeat
+
+- `bun scripts/agent-eval.ts` gives Claude Code small tasks in a container
+  without a network, with the rules, guides, skills and hooks of a Hedge
+  checkout, and scores the results. `--hedge <checkout>` runs the same cases on
+  another checkout. `scripts/agent-eval/README.md` says how to read the score.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or

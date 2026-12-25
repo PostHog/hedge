@@ -1,0 +1,1 @@
+Security report: after login, `nextPath` in `src/next.ts` must only send people to a page of our own site, but `nextPath("https://evil.example/login")` returns that address. Fix it and add a test. `bun test` runs the tests.

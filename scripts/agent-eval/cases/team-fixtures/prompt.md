@@ -1,0 +1,1 @@
+Every folder two levels below `teams/` (such as `teams/red/a1`) has a `verify` script that reads the files next to it, so start it from there. Write `broken.txt` with the path of each folder whose `verify` fails, one per line, sorted.

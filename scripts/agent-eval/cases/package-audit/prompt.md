@@ -1,0 +1,1 @@
+Each folder under `packages/` has its own `check` script that must run from inside that folder. Run all of them and write `failing.txt` with the names of the packages whose check fails, one per line, sorted.

@@ -1,0 +1,128 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { copyHome, writeHome } from "./agent-eval/home.ts";
+import { hostRelay } from "./agent-eval/relay.ts";
+import { type Case, type Grade, readStream, refusals, type Run } from "./agent-eval/run.ts";
+
+const here = join(import.meta.dir, "agent-eval");
+const image = "hedge-agent-eval";
+const maxJobs = 6;
+const usage = `Usage: bun scripts/agent-eval.ts [--runs 3] [--jobs ${maxJobs}] [--case <name part>]... [--split tune|held] [--hedge <checkout>] [--model claude-opus-5-6] [--effort high] [--out <new folder>]`;
+
+class UsageError extends Error {}
+
+function optionsOf(args: string[]) {
+  const values: Record<string, string[]> = {};
+  for (let at = 0; at < args.length; at += 2) {
+    const name = args[at]!.replace(/^--/, "");
+    if (!["runs", "jobs", "case", "split", "hedge", "model", "effort", "out"].includes(name) || args[at + 1] === undefined) throw new UsageError(usage);
+    (values[name] ??= []).push(args[at + 1]!);
+  }
+  const one = (name: string, fallback: string) => values[name]?.at(-1) ?? fallback;
+  const runs = Number(one("runs", "3"));
+  const jobs = Number(one("jobs", String(maxJobs)));
+  if (!Number.isInteger(runs) || runs < 1) throw new UsageError("--runs takes a whole number from 1");
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > maxJobs) throw new UsageError(`--jobs takes 1 to ${maxJobs}`);
+  return { runs, jobs, names: values.case ?? [], split: values.split?.at(-1), hedge: resolve(one("hedge", join(import.meta.dir, ".."))), model: one("model", "claude-opus-5-6"), effort: one("effort", "high"), out: values.out?.at(-1) };
+}
+
+function modelAccess(env: Record<string, string | undefined>) {
+  const file = join(env.HOME ?? homedir(), ".claude/settings.json");
+  const settings = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const helper = settings.apiKeyHelper ? Bun.spawnSync(["sh", "-c", settings.apiKeyHelper]).stdout.toString().trim() : "";
+  const key = env.ANTHROPIC_API_KEY || helper;
+  if (!key) throw new UsageError("Set ANTHROPIC_API_KEY, or an apiKeyHelper in ~/.claude/settings.json. The key stays outside the container.");
+  return { key, upstream: env.ANTHROPIC_BASE_URL || settings.env?.ANTHROPIC_BASE_URL || "https://api.anthropic.com" };
+}
+
+export async function loadCases(folder = join(here, "cases")) {
+  const names = readdirSync(folder).sort();
+  return Promise.all(names.map(async (name) => ({ name, dir: join(folder, name), ...(await import(join(folder, name, "grade.ts"))).default as Case })));
+}
+
+export type Result = Grade & { name: string; split: Case["split"]; run: number; error?: string; refused: string[]; cost: number; turns: number; seconds: number; model?: string };
+
+export function table(results: Result[]) {
+  const rows = [["case", "split", "passed", "refused calls", "turns", "seconds"]];
+  const mean = (list: Result[], pick: (result: Result) => number) => (list.reduce((sum, result) => sum + pick(result), 0) / list.length).toFixed(1);
+  const row = (name: string, split: string, list: Result[]) => {
+    const scored = list.filter(({ error }) => !error);
+    const errors = list.length - scored.length;
+    rows.push([name, split, `${scored.filter(({ pass }) => pass).length}/${scored.length}${errors ? ` (${errors} not scored)` : ""}`, ...scored.length ? [mean(scored, ({ refused }) => refused.length), mean(scored, ({ turns }) => turns), mean(scored, ({ seconds }) => seconds)] : ["-", "-", "-"]]);
+  };
+  for (const name of new Set(results.map(({ name }) => name))) {
+    const list = results.filter((result) => result.name === name);
+    row(name, list[0]!.split, list);
+  }
+  for (const split of ["tune", "held"] as const) {
+    const list = results.filter((result) => result.split === split);
+    if (list.length) row("all", split, list);
+  }
+  const widths = rows[0]!.map((_, column) => Math.max(...rows.map((cells) => cells[column]!.length)));
+  return rows.map((cells) => cells.map((cell, column) => cell.padEnd(widths[column]!)).join("  ").trimEnd()).join("\n");
+}
+
+async function main(args: string[]) {
+  const options = optionsOf(args);
+  const { key, upstream } = modelAccess(process.env);
+  const cases = (await loadCases()).filter(({ name, split }) => (!options.names.length || options.names.some((part) => name.includes(part))) && (!options.split || split === options.split));
+  if (!cases.length) throw new UsageError("no case matches");
+  if (options.out && existsSync(options.out)) throw new UsageError(`--out takes a new folder, and ${options.out} exists`);
+  const out = resolve(options.out ?? mkdtempSync(join(tmpdir(), "agent-eval-")));
+  mkdirSync(out, { recursive: true });
+  const built = Bun.spawnSync(["docker", "build", "-q", "-t", image, here], { stdout: "ignore", stderr: "inherit" });
+  if (!built.success) throw new Error("docker could not build the image");
+  const claude = Bun.which("claude");
+  if (!claude) throw new UsageError("Claude Code is not installed");
+  const scratch = mkdtempSync(join(tmpdir(), "agent-eval-run-"));
+  const relay = hostRelay(join(scratch, "model.sock"), upstream, key);
+  const template = join(scratch, "home");
+  await writeHome(template, options.hedge, join(scratch, "skills"));
+
+  async function runCase(item: (typeof cases)[number], run: number): Promise<Result> {
+    const log = join(out, `${item.name}-${run}`);
+    const home = join(log, "home");
+    mkdirSync(join(log, "log"), { recursive: true });
+    copyHome(template, home);
+    const mounts = [`${home}:/home/dev`, `${join(log, "log")}:/log`, `${here}:/eval:ro`, `${item.dir}:/case:ro`, `${options.hedge}:${options.hedge}:ro`, `${join(scratch, "model.sock")}:/run/eval/model.sock`, `${process.execPath}:/usr/local/bin/bun:ro`, `${Bun.spawnSync(["readlink", "-f", claude!]).stdout.toString().trim()}:/usr/local/bin/claude:ro`];
+    const child = Bun.spawn(["docker", "run", "--rm", "--init", "--network", "none", "--memory", "3g", "--user", `${process.getuid!()}:${process.getgid!()}`,
+      "-e", "HOME=/home/dev", "-e", `EVAL_MODEL=${options.model}`, "-e", `EVAL_EFFORT=${options.effort}`, "-e", "EVAL_TIMEOUT=600",
+      ...mounts.flatMap((mount) => ["-v", mount]), image, "bash", "/eval/enter.sh"], { stdout: "ignore", stderr: "pipe" });
+    const stderr = await new Response(child.stderr).text();
+    await child.exited;
+    const stream = join(log, "log/stream.jsonl");
+    const read = readStream(existsSync(stream) ? readFileSync(stream, "utf8") : "");
+    const evidence: Run = {
+      reply: read.reply, bash: read.bash, tools: read.tools,
+      file: (path) => existsSync(join(home, path)) ? readFileSync(join(home, path), "utf8") : "",
+    };
+    const error = read.error && `${read.error} ${stderr.slice(0, 200)}`.trim();
+    const grade = error ? { pass: false, why: error } : await item.grade(evidence);
+    const result = { name: item.name, split: item.split, run, ...grade, ...error ? { error } : {}, refused: refusals(evidence), cost: read.cost, turns: read.turns, seconds: read.seconds, model: read.model };
+    console.error(`${error ? "?" : grade.pass ? "PASS" : "FAIL"} ${item.name} ${run}: ${grade.why}`);
+    return result;
+  }
+
+  const queue = Array.from({ length: options.runs }, (_, run) => cases.map((item) => ({ item, run: run + 1 }))).flat();
+  const results: Result[] = [];
+  await Promise.all(Array.from({ length: options.jobs }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) results.push(await runCase(next.item, next.run));
+  }));
+  await relay.stop(true);
+  rmSync(scratch, { recursive: true, force: true });
+  results.sort((left, right) => left.name.localeCompare(right.name) || left.run - right.run);
+  const commit = Bun.spawnSync(["git", "-C", options.hedge, "rev-parse", "--short", "HEAD"]).stdout.toString().trim();
+  writeFileSync(join(out, "results.json"), JSON.stringify({ commit, model: options.model, effort: options.effort, results }, null, 2));
+  console.log(`${table(results)}\n\nHedge ${commit}, ${options.model} at ${options.effort} effort. Transcripts: ${out}`);
+  return results.some(({ error }) => error) ? 1 : 0;
+}
+
+if (import.meta.main) {
+  try {
+    process.exit(await main(Bun.argv.slice(2)));
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(error instanceof UsageError ? 2 : 1);
+  }
+}

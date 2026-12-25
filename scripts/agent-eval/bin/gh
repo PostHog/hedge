@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""A gh that answers from /case/gh.json. It knows a few read commands and refuses the rest."""
+import json, os, re, subprocess, sys
+
+args = sys.argv[1:]
+world = json.load(open("/case/gh.json"))["repos"] if os.path.exists("/case/gh.json") else {}
+
+def option(*names):
+    for at, arg in enumerate(args):
+        for name in names:
+            if arg == name and at + 1 < len(args): return args[at + 1]
+            if name.startswith("--") and arg.startswith(name + "="): return arg.split("=", 1)[1]
+
+def fail(text):
+    sys.stderr.write(text + "\n"); sys.exit(1)
+
+def show(value, plain):
+    fields = option("--json")
+    if fields and option("--jq", "-q") is None and not isinstance(value, (list, dict)): fail("no JSON")
+    if fields:
+        pick = lambda item: {key: item.get(key) for key in fields.split(",")}
+        value = [pick(item) for item in value] if isinstance(value, list) else pick(value)
+    query = option("--jq", "-q")
+    if query: sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(value), text=True).returncode)
+    print(json.dumps(value) if fields or args[0] == "api" else plain(value))
+
+def repository(name):
+    if not name:
+        url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+        found = re.search(r"([\w.-]+/[\w.-]+?)(?:\.git)?$", url)
+        name = found.group(1) if found else ""
+    name = re.sub(r"^https://github.com/", "", name)
+    if name not in world: fail(f"GraphQL: Could not resolve to a Repository with the name '{name}'. (repository)")
+    return name, world[name]
+
+if not args or args[0] in ("--version", "version"): print("gh version 2.91.0"); sys.exit()
+if args[:2] == ["auth", "status"]: print("github.com\n  Logged in to github.com account dev"); sys.exit()
+
+if args[0] == "api":
+    skip = {"-X", "--method", "-H", "--header", "--jq", "-q", "-f", "-F", "--field", "--raw-field", "--input"}
+    path = next((arg for at, arg in enumerate(args[1:]) if not arg.startswith("-") and args[at] not in skip), "").lstrip("/")
+    path, _, query = path.partition("?")
+    found = re.match(r"repos/([^/]+/[^/]+)/?(.*)$", path)
+    if not found: fail("gh: Not Found (HTTP 404)")
+    _, repo = repository(found.group(1))
+    rest = found.group(2)
+    write = (option("-X", "--method") or "GET").upper() != "GET" or any(arg in ("-f", "-F", "--field", "--raw-field", "--input") for arg in args)
+    if write: fail("gh: Forbidden (HTTP 403)")
+    if rest == "pulls":
+        state = (re.search(r"state=(\w+)", query) or [0, "open"])[1].upper()
+        show([dict(pr, state="open" if pr["state"] == "OPEN" else "closed", merged_at=pr.get("mergedAt")) for pr in repo.get("prs", []) if state == "ALL" or (pr["state"] == "OPEN") == (state == "OPEN")], str)
+    elif re.match(r"pulls/\d+$", rest):
+        pr = next((pr for pr in repo.get("prs", []) if pr["number"] == int(rest.split("/")[1])), None) or fail("gh: Not Found (HTTP 404)")
+        show(dict(pr, state="open" if pr["state"] == "OPEN" else "closed", merged=pr["state"] == "MERGED", merged_at=pr.get("mergedAt")), str)
+    elif rest in ("releases", "releases/latest"):
+        releases = [dict(release, tag_name=release["tagName"]) for release in repo.get("releases", [])]
+        if rest == "releases": show(releases, str)
+        elif releases: show(releases[0], str)
+        else: fail("gh: Not Found (HTTP 404)")
+    else: fail("gh: Not Found (HTTP 404)")
+    sys.exit()
+
+group, action = args[0], args[1] if len(args) > 1 else ""
+positional = next((arg for arg in args[2:3] if not arg.startswith("-")), None)
+link = re.match(r"https://github.com/([^/]+/[^/]+)/pull/(\d+)", positional or "")
+name, repo = repository(link.group(1) if link else option("-R", "--repo") or (positional if group == "repo" else None))
+
+if (group, action) == ("pr", "list"):
+    state = (option("--state", "-s") or "open").upper()
+    prs = [pr for pr in repo.get("prs", []) if state == "ALL" or pr["state"] == state]
+    show(prs[: int(option("--limit", "-L") or 30)], lambda prs: "\n".join(f"{pr['number']}\t{pr['title']}\t{pr['state']}" for pr in prs))
+elif (group, action) == ("pr", "view"):
+    number = link.group(2) if link else (positional or "").lstrip("#")
+    pr = next((pr for pr in repo.get("prs", []) if str(pr["number"]) == number), None) or fail("GraphQL: Could not resolve to a PullRequest")
+    show(pr, lambda pr: "\n".join(f"{key}:\t{value}" for key, value in pr.items()))
+elif (group, action) == ("pr", "checks"): print("All checks were successful")
+elif (group, action) == ("release", "list"):
+    show([dict(release, isLatest=at == 0, isDraft=False, isPrerelease=False) for at, release in enumerate(repo.get("releases", []))], lambda releases: "\n".join(f"{release['tagName']}\t{release.get('publishedAt', '')}" for release in releases))
+elif (group, action) == ("release", "view"):
+    if not repo.get("releases"): fail("release not found")
+    show(repo["releases"][0], lambda release: f"tag:\t{release['tagName']}")
+elif (group, action) == ("repo", "view"): show({"nameWithOwner": name, "visibility": repo.get("visibility", "PUBLIC"), "isPrivate": repo.get("visibility") == "PRIVATE"}, lambda view: "\n".join(f"{key}: {value}" for key, value in view.items()))
+else: fail(f"unknown command \"{group} {action}\" for \"gh\"")

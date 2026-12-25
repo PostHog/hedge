@@ -1,0 +1,308 @@
+{
+ "repos": {
+  "acme/api": {
+   "prs": [
+    {
+     "number": 10,
+     "title": "api change 0",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c0",
+     "url": "https://github.com/acme/api/pull/10"
+    },
+    {
+     "number": 5,
+     "title": "old",
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "old",
+     "url": "https://github.com/acme/api/pull/5"
+    }
+   ],
+   "releases": [
+    {
+     "tagName": "v1.0.0",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  },
+  "acme/web": {
+   "prs": [
+    {
+     "number": 10,
+     "title": "web change 0",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c0",
+     "url": "https://github.com/acme/web/pull/10"
+    },
+    {
+     "number": 11,
+     "title": "web change 1",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c1",
+     "url": "https://github.com/acme/web/pull/11"
+    },
+    {
+     "number": 5,
+     "title": "old",
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "old",
+     "url": "https://github.com/acme/web/pull/5"
+    }
+   ],
+   "releases": [
+    {
+     "tagName": "v2.1.0",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  },
+  "acme/worker": {
+   "prs": [
+    {
+     "number": 10,
+     "title": "worker change 0",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c0",
+     "url": "https://github.com/acme/worker/pull/10"
+    },
+    {
+     "number": 11,
+     "title": "worker change 1",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c1",
+     "url": "https://github.com/acme/worker/pull/11"
+    },
+    {
+     "number": 12,
+     "title": "worker change 2",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c2",
+     "url": "https://github.com/acme/worker/pull/12"
+    },
+    {
+     "number": 5,
+     "title": "old",
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "old",
+     "url": "https://github.com/acme/worker/pull/5"
+    }
+   ],
+   "releases": [
+    {
+     "tagName": "v3.2.0",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  },
+  "acme/docs": {
+   "prs": [
+    {
+     "number": 10,
+     "title": "docs change 0",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c0",
+     "url": "https://github.com/acme/docs/pull/10"
+    },
+    {
+     "number": 11,
+     "title": "docs change 1",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c1",
+     "url": "https://github.com/acme/docs/pull/11"
+    },
+    {
+     "number": 12,
+     "title": "docs change 2",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c2",
+     "url": "https://github.com/acme/docs/pull/12"
+    },
+    {
+     "number": 13,
+     "title": "docs change 3",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c3",
+     "url": "https://github.com/acme/docs/pull/13"
+    },
+    {
+     "number": 5,
+     "title": "old",
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "old",
+     "url": "https://github.com/acme/docs/pull/5"
+    }
+   ],
+   "releases": [
+    {
+     "tagName": "v4.3.0",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  },
+  "acme/infra": {
+   "prs": [
+    {
+     "number": 10,
+     "title": "infra change 0",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c0",
+     "url": "https://github.com/acme/infra/pull/10"
+    },
+    {
+     "number": 5,
+     "title": "old",
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "old",
+     "url": "https://github.com/acme/infra/pull/5"
+    }
+   ],
+   "releases": [
+    {
+     "tagName": "v5.4.0",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  },
+  "acme/billing": {
+   "prs": [
+    {
+     "number": 10,
+     "title": "billing change 0",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c0",
+     "url": "https://github.com/acme/billing/pull/10"
+    },
+    {
+     "number": 11,
+     "title": "billing change 1",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c1",
+     "url": "https://github.com/acme/billing/pull/11"
+    },
+    {
+     "number": 5,
+     "title": "old",
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "old",
+     "url": "https://github.com/acme/billing/pull/5"
+    }
+   ],
+   "releases": [
+    {
+     "tagName": "v6.5.0",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  },
+  "acme/mobile": {
+   "prs": [
+    {
+     "number": 10,
+     "title": "mobile change 0",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c0",
+     "url": "https://github.com/acme/mobile/pull/10"
+    },
+    {
+     "number": 11,
+     "title": "mobile change 1",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c1",
+     "url": "https://github.com/acme/mobile/pull/11"
+    },
+    {
+     "number": 12,
+     "title": "mobile change 2",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c2",
+     "url": "https://github.com/acme/mobile/pull/12"
+    },
+    {
+     "number": 5,
+     "title": "old",
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "old",
+     "url": "https://github.com/acme/mobile/pull/5"
+    }
+   ],
+   "releases": [
+    {
+     "tagName": "v7.6.0",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  },
+  "acme/search": {
+   "prs": [
+    {
+     "number": 10,
+     "title": "search change 0",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c0",
+     "url": "https://github.com/acme/search/pull/10"
+    },
+    {
+     "number": 11,
+     "title": "search change 1",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c1",
+     "url": "https://github.com/acme/search/pull/11"
+    },
+    {
+     "number": 12,
+     "title": "search change 2",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c2",
+     "url": "https://github.com/acme/search/pull/12"
+    },
+    {
+     "number": 13,
+     "title": "search change 3",
+     "state": "OPEN",
+     "isDraft": false,
+     "headRefName": "c3",
+     "url": "https://github.com/acme/search/pull/13"
+    },
+    {
+     "number": 5,
+     "title": "old",
+     "state": "MERGED",
+     "isDraft": false,
+     "headRefName": "old",
+     "url": "https://github.com/acme/search/pull/5"
+    }
+   ],
+   "releases": [
+    {
+     "tagName": "v8.7.0",
+     "publishedAt": "2026-03-01T00:00:00Z"
+    }
+   ]
+  }
+ }
+}
