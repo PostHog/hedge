@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
@@ -60,6 +60,7 @@ function withPack(manifest: PackManifest, files: Record<string, string> = {}): A
 const validPack = (manifest: PackManifest) => withPack(parseManifest(manifest, manifest.name));
 
 const temp = tempDirs();
+afterAll(() => temp.cleanup());
 
 describe("resolve", () => {
   test("builds AGENTS.md from fragments in pack order with about me last", () => {

@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { tempDirs } from "../testing/git.ts";
 import { asLedger, changeLedger, readLedger, referencedThirdParty } from "./ledger.ts";
 
 const temp = tempDirs();
+afterEach(() => temp.cleanup());
 const step = (id: string) => ({ pack: "team", id, check: ["box-is-on"], undo: ["box-off"] });
 
 test("keeps every step that two Hedge processes record at once", async () => {
