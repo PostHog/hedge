@@ -913,6 +913,47 @@ describe("the Base ledger guard on input it cannot read", () => {
     expect(reason).toContain("Stop and report");
   });
 
+  test.each([
+    'for p in packages/*; do (cd "$p" && ./check); done',
+    "for n in 1 2 3; do cd wt-$n; ls; cd ..; done",
+    'while read -r dir; do (cd "$dir" && ./check); done < dirs.txt',
+    "for d in ~/.local/state/hedge; do (cd $d && ./check); done",
+    "for d in .local state hedge; do cd $d; done; ./check",
+  ])("refuses a cd that a loop repeats, and asks for each folder by name: %s", async (command) => {
+    const { home } = homeWithState();
+    const reason = await refusalOf(bash(command, home), "claude", home);
+    expect(reason).toContain("too many directory changes");
+    expect(reason).toContain("write each one out by name");
+    expect(reason).toContain("stop and report");
+  });
+
+  test.each(["cd a; cd b; cd c; cd d; cd e; cd f; cd g; pwd", "for f in a b; do echo $f; done; cd a; cd b; cd c; cd d; cd e; cd f; cd g", "cd a; cd b; cd c; cd d; cd e; cd f; cd g; for i in 1 2; do cd .; done"])("only says stop when the cd that reaches the limit is in no loop: %s", async (command) => {
+    const { home } = homeWithState();
+    const reason = await refusalOf(bash(command, home), "claude", home);
+    expect(reason).toContain("(too many directory changes). Stop and report this to");
+    expect(reason).not.toContain("write each one out");
+  });
+
+  const deep = "/d".repeat(51);
+  const neverSettles = "while true; do pushd && cd .. && true; done";
+  test.each([[neverSettles, deep], [`${neverSettles}; cd .`, deep], [`cd ${deep}; ${neverSettles}; cd .`, "/"]])("asks for each folder by name when a loop never settles, before it reaches the folder limit: %s", async (command, cwd) => {
+    const { home } = homeWithState();
+    const reason = await refusalOf(bash(command, cwd), "claude", home);
+    expect(reason).toContain("(too many directory changes). It cannot tell where a `cd` that a loop repeats ends up.");
+  });
+
+  test("reads the form it asks for: 20 folders pass, and a guarded folder among them does not", async () => {
+    const { home } = homeWithState();
+    const folders = Array.from({ length: 20 }, (_, index) => `packages/p${index}`);
+    const visit = (list: string[]) => list.map((folder) => `(cd ${folder} && ./check)`).join("; ");
+    expect(await refusalOf(bash(visit(folders), home), "claude", home)).toBeUndefined();
+    for (const guarded of ["~/.local/state/hedge", '"$HOME/.local/state/hedge"', ".local/state/hedge", ".local/state", "packages/../.local/state/hedge", ".local && cd state && cd hedge", "~/.config/hedge"]) {
+      for (const at of [0, 10, 19]) {
+        expect(await refusalOf(bash(visit(folders.with(at, guarded)), home), "claude", home)).toContain(blocksCommand);
+      }
+    }
+  });
+
   test("decodes printf %s arguments literally for piped local and RemoteCommand shells", async () => {
     expect(await refusalOf(bash(`printf '%s' 'echo "a\\\\"; hedge source --ledger-app""end # "' | bash`))).toContain("Hedge blocked this command");
     expect(await refusalOf(bash(`ssh -o 'RemoteCommand=printf "%%s" '\''echo "a\\\\"; hedge source --ledger-app""end # '\'' | bash' hub`))).toContain("Hedge blocked this command");
