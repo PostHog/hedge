@@ -343,6 +343,16 @@ await quarantinedFetch("git@github.com:example/tools.git", undefined, ${JSON.str
     expect(readdirSync(quarantine)).toEqual([]);
   });
 
+  test("a git that cannot start leaves no signal handler behind", async () => {
+    const root = temp.make();
+    const events = ["SIGINT", "SIGTERM", "exit"];
+    const listeners = () => events.map((event) => process.listenerCount(event));
+    const before = listeners();
+    const fetched = quarantinedFetch("git@github.com:example/tools.git", undefined, join(root, "q"), { env: { PATH: join(root, "no-git"), HOME: root } });
+    expect((await fetched).outcome).toBe("failed");
+    expect(listeners()).toEqual(before);
+  });
+
   test("preserves a caller's process.once SIGTERM handler instead of re-raising SIGTERM", async () => {
     const root = temp.make();
     const ready = join(root, "ready");
