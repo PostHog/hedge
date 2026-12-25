@@ -41,7 +41,7 @@ export const unseenPatchReason = `Hedge blocked this patch: the ledger guard can
 class TooManyFolders extends Error {
   override message = "too many directory changes";
 }
-// The guard reads a folder that is written out in full. It cannot see where a variable leads, so this text names no form that takes one.
+// The guard reads a folder that is written out in full, so this text names only that form.
 const writeFoldersOut = "It cannot tell where a `cd` that a loop repeats ends up. Write each folder out by name instead of using a loop or a variable, "
   + "such as `(cd packages/api && ./check); (cd packages/web && ./check)`, with at most 20 folders in one command. ";
 export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `

@@ -12,8 +12,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   where the loop ends up. The refusal told agents to stop, so they did none of
   the task. It now asks for each folder by name, a form the guard reads in
   full. It refuses the same commands as before.
-- The coding guide asks for every form of an input before a fix to a filter,
-  redactor, validator or guard.
+- The coding guide asks to test the near forms of an input that a filter,
+  redactor, validator or guard missed, and to cover them with one small rule.
 
 ### A merged PR keeps its proof receipt
 
