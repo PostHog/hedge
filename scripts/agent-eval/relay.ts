@@ -2,10 +2,11 @@ const hop = ["host", "connection", "content-length", "transfer-encoding", "accep
 
 /** Passes model calls from a container without a network to the model API. The key stays on this side of the socket. */
 export function hostRelay(socket: string, upstream: string, key: string) {
+  // Bun closes a request that is quiet for 10 seconds, and a model can think for longer. Its types miss this option for sockets.
+  const patient: object = { idleTimeout: 0 };
   return Bun.serve({
+    ...patient,
     unix: socket,
-    // Bun closes a request that is quiet for 10 seconds, and a model can think for longer. Its types miss this option for sockets.
-    ...{ idleTimeout: 0 },
     async fetch(request) {
       const { pathname, search } = new URL(request.url);
       if (request.method !== "POST" || !/^\/v1\/messages(\/count_tokens)?$/.test(pathname)) return new Response("not a model call", { status: 403 });
