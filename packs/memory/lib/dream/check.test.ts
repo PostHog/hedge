@@ -237,3 +237,18 @@ test("a fact that only a git-ignored note states is lost, since that note never 
   writeHome(repo, { "memory/.gitignore": "local.md\n", ...memory({ "local.md": note("local", {}, flagLine), "export.md": note("export", {}, "Gone.") }) });
   expect((await check()).code).toBe(1);
 });
+
+test("a reason of only spaces is no reason", async () => {
+  const { repo, check, idOf } = await worktree();
+  writeHome(repo, memory({ "export.md": note("export", {}, "Gone.") }));
+  git(repo, "-c", "commit.gpgsign=false", "commit", "-qa", "--cleanup=verbatim", "-m", `Correct: export\n\nDropped: ${await idOf("export")}    \n`);
+  expect((await check()).code).toBe(1);
+});
+
+test("without its index the memory is not read, so no other file of the repository reaches a model", async () => {
+  const { repo, asked, searched, check } = await worktree();
+  rmSync(join(repo, "memory/MEMORY.md"));
+  writeHome(repo, memory({ "export.md": note("export", {}, "Gone.") }));
+  expect(await check()).toEqual({ code: 1, out: `Hedge dream: check failed: ${repo} has no memory/MEMORY.md` });
+  expect([...asked, ...searched]).toEqual([]);
+});
