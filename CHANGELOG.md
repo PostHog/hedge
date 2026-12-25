@@ -6,6 +6,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Words such as `sudo` in a search no longer block `gh`
+
+- The shell guards refused a `gh` call when a search pattern, a title or a
+  message in the same command held a word such as `env`, `exec`, `sudo` or
+  `HOME`. They now read such a word as text when every command in the call
+  only prints, searches, or runs a known `git` or `gh` command.
+- Any other call with such a word is still refused. The refusal names the
+  word, the part of the call that holds it, and the command that may do more.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or
