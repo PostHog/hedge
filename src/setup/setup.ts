@@ -8,7 +8,7 @@ import { asDevbox, besideTheHub, divergedFromOrigin, loadMachine, loadProfile, s
 import { anchoredProfileSource } from "../profile/profile-source.ts";
 import { heldNeeds, resolve } from "../reconciler/resolve.ts";
 import { defaultEngine, defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
-import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
+import { FlagError, hasPicks, parseSettingValue, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, teamPicks, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { inboxSteps } from "./inbox.ts";
@@ -17,7 +17,7 @@ import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox } from ".
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, profileSteps, refuseLinks, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, ownerSetting, profileSteps, protectConfiguredProfile, refuseLinks, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources, teamSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -64,18 +64,58 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   let waits = 0;
   const terminal: Terminal = { ...options.terminal, ask: (prompt) => (waits++, options.terminal.ask(prompt)) };
   let flags: SetupFlags;
+  const catalog = await loadCatalog(options.engineRoot, [], options.home);
+  try {
+    flags = parseSetupFlags(args);
+    if (env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com") throw new FlagError("Hedge setup needs GH_HOST to match github.com before checking profile permissions.");
+    const raw = flags.set[ownerSetting];
+    if (raw !== undefined) {
+      const setting = catalog.packs.flatMap((pack) => pack.manifest.settings ?? []).find((item) => item.key === ownerSetting);
+      if (!setting) throw new FlagError(`--set ${ownerSetting}: no pack has this setting`);
+      flags.set[ownerSetting] = String(parseSettingValue(setting, raw));
+    }
+  } catch (error) {
+    if (!(error instanceof FlagError)) throw error;
+    terminal.print(`hedge setup: ${error.message}`);
+    return 2;
+  }
   const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
+  const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
+  let cached = false;
+  const requireRefresh = () => {
+    if (cached) throw new Error("Hedge could not refresh your profile. Run setup again when connected before saving changes.");
+  };
   if (machine.profileDir) {
-    await fastForward(box, options.home, machine.profileDir, terminal.print);
-    refuseLinks(machine.profileDir, `Your profile in ${machine.profileDir}`);
+    const dir = machine.profileDir;
+    const verify = () => protectConfiguredProfile(box, dir, flags.set[ownerSetting]);
+    const origin = await verify();
+    const editing = hasPicks(flags) || flags.plan || Object.keys(flags.set).length || !machine.setup?.done.includes("profile");
+    if (origin === "sign-in" && (!editing || (flags.nonInteractive && !flags.chat))) {
+      cached = true;
+      terminal.print(`  · GitHub could not verify the profile account. Setup goes on with the copy in ${dir}.`);
+    } else if (origin !== "local") {
+      if (origin === "sign-in") {
+        const signIn = humanStep(githubSignIn(box, async () => {}), human);
+        if (await signIn.run() === "unanswered") return 2;
+        if (await verify() !== "verified") throw new Error("GitHub could not verify the profile account. Run hedge setup again.");
+      }
+      const unreached = await fetchOrigin(box, options.home, dir);
+      if (unreached === undefined) await fastForward(box, dir);
+      else if (origin === "sign-in") throw new Error(`Could not refresh the profile after sign-in: ${unreached}`);
+      else {
+        cached = true;
+        terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${dir}.`);
+      }
+    }
+    refuseLinks(dir, `Your profile in ${dir}`);
   }
   const savedProfile = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
   const progress = { done: (machine.setup?.done ?? []).filter((id) => id !== consentStepId), draft: savedProfile ? profileDraft(savedProfile) : withInferred(machine.setup ?? { done: [] }) };
   const profileSource = machine.profileDir ? await anchoredProfileSource(machine.profileSource, machine.profileDir) : machine.profileSource;
   if (profileSource) machine.profileSource = profileSource;
-  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
+  await addCachedTeams(catalog, teamRefs(progress.draft, profileSource), options.home);
   const doneAtStart = [...progress.done];
   const kept = () => (machine.profileDir ? progress.done.filter((id) => progress.done.includes("profile") || doneAtStart.includes(id) || !isStepOf(id, askedAgain)) : progress.done);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: kept() } : { done: progress.done, ...withoutInferred(progress.draft) } });
@@ -90,7 +130,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     }
   }
   try {
-    flags = parseSetupFlags(args);
     const saved = progress.draft;
     const picked = picksFrom(flags, catalog, saved);
     const fromFlags = settingsFrom(flags, catalog);
@@ -141,7 +180,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       await remember();
     },
   };
-  const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
     for (const ref of await memberSources(box)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
@@ -163,7 +201,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
+    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, flags.set[ownerSetting] ?? progress.draft.settings?.[ownerSetting]);
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
@@ -241,6 +279,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     pushed: (step) => ({
       ...step,
       async run() {
+        requireRefresh();
         const outcome = await step.run();
         if (outcome !== "unanswered" && machine.profileDir) await saveSettings(box, machine.profileDir, progress.draft.settings ?? {});
         return outcome;
@@ -248,6 +287,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     }),
     steps: (host, plan, packs) => {
       const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
+      if (!progress.done.includes(hub.register.id)) requireRefresh();
       return [hub.register, ...devboxSteps(host, { localMachine: machine, terminal, packs, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
     },
   };
@@ -263,6 +303,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const topology: Topology = { ...savedProfile, devboxes: [...(savedProfile?.devboxes ?? []), ...(machine.devboxes ?? [])] };
   const steps = () => [...usage.steps(), ...setupSteps(context, machine, topology, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   if (steps().some((step) => step.id === "inbox" && !progress.done.includes(step.id))) progress.done = reopen(progress.done, answersChanged);
+  if (!progress.done.includes("profile")) requireRefresh();
   const timings = openTimings(options.home, clock.now(), unfinished);
   let failedStep: string | undefined;
   try {
@@ -377,9 +418,7 @@ function chatgptStep(signIn: SignIn, human: HumanContext, plan: Plan): Step {
   return balanced ? optionalStep(signIn, human, proxyServesCodex) : humanStep(signIn, human);
 }
 
-async function fastForward(box: Machine, home: string, dir: string, print: (line: string) => void) {
-  const unreached = await fetchOrigin(box, home, dir);
-  if (unreached !== undefined) return print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${dir}.`);
+async function fastForward(box: Machine, dir: string) {
   const failed = await takeFetched(box, dir);
   if (failed && Number((await box.exec(["git", "-C", dir, "rev-list", "--count", "@{upstream}..HEAD"])).output.trim()) > 0) throw new Error(divergedFromOrigin(dir));
   if (failed) throw new Error(`could not take the new commits of your profile in ${dir}: ${failed.output.trim().split("\n").at(-1)}. Run git -C ${dir} pull, then run hedge setup again.`);
@@ -457,11 +496,15 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
       catalog.teamPacks.push(...source.packs.map((pack) => pack.manifest.name));
     },
   };
+  await addCachedTeams(catalog, team, home);
+  return catalog;
+}
+
+async function addCachedTeams(catalog: Catalog, team: SourceRef[], home: string) {
   for (const ref of team) {
     const cached = await cachedSource(branchRef(ref), sourceCache(home));
     if (!("error" in cached)) catalog.add({ ...cached, ref });
   }
-  return catalog;
 }
 
 function printNeeds(terminal: Terminal, steps: Step[], open: string[], settings: PackSetting[]) {

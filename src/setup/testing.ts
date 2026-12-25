@@ -45,6 +45,13 @@ export const githubRewrite = (home: string) => `url.${join(home, "github-remotes
 /** The bare repo that stands in for github.com/<repo> under a test home. */
 export const githubRepo = (home: string, repo: string) => join(home, "github-remotes", `${repo}.git`);
 
+export function protectRepo(home: string, repo: string, creator = "nora", actors = ["owner"]) {
+  const pattern = readFileSync(join(githubRepo(home, repo), "HEAD"), "utf8").trim().replace("ref: refs/heads/", "");
+  const rule = { pattern, creator: { login: creator }, isAdminEnforced: true, restrictsPushes: true, blocksCreations: true, allowsDeletions: false, allowsForcePushes: false,
+    bypassForcePushAllowances: { totalCount: 0 }, pushAllowances: { totalCount: actors.length, nodes: actors.map((id) => ({ actor: { id } })) } };
+  writeFileSync(join(githubRepo(home, repo), "protection.json"), JSON.stringify(rule));
+}
+
 const topicsFile = (home: string, repo: string) => join(githubRepo(home, repo), "topics");
 
 export const repoTopics = (home: string, repo: string) => (existsSync(topicsFile(home, repo)) ? readFileSync(topicsFile(home, repo), "utf8").split("\n").filter(Boolean) : []);
@@ -431,6 +438,46 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "hogli devbox:status") return result(devbox);
       if (line === "hogli devbox:start") return (devbox = true), result(true, "up");
       if (line === "gh api user --jq .login") return result(true, "nora\n");
+      const identity = /^gh api repos\/(\S+\/\S+) --jq \[\.full_name, \.owner\.type\] \| @tsv$/.exec(line);
+      if (identity) {
+        const repo = identity[1]!;
+        if (!existsSync(githubRepo(home, repo))) return result(false, "Not Found");
+        return result(true, `${repo}\t${repo.toLowerCase().startsWith("nora/") ? "User" : "Organization"}\n`);
+      }
+      const pinned = /^gh api repos\/(\S+\/\S+)\/contents\/(hedge|fleet)\.json\?ref=([0-9a-f]+) --jq \.content$/.exec(line);
+      if (pinned) {
+        const saved = await realGit(home, ["--git-dir", githubRepo(home, pinned[1]!), "show", `${pinned[3]}:${pinned[2]}.json`]);
+        return result(saved.code === 0, Buffer.from(saved.stdout).toString("base64"));
+      }
+      if (line === "gh api graphql --input -") {
+        const { query, variables } = JSON.parse(run.input!);
+        if (query.startsWith("mutation")) {
+          const { repositoryId: repo, pushActorIds, ...settings } = variables.input;
+          if (!existsSync(githubRepo(home, repo))) return result(false, "Not Found");
+          const pushAllowances = { totalCount: pushActorIds.length, nodes: pushActorIds.map((id: string) => ({ actor: { id } })) };
+          writeFileSync(join(githubRepo(home, repo), "protection.json"), JSON.stringify({ ...settings, creator: { login: "nora" }, pushAllowances, bypassForcePushAllowances: { totalCount: 0 } }));
+          return result(true, JSON.stringify({ data: { createBranchProtectionRule: { branchProtectionRule: { id: "rule" } } } }));
+        }
+        const repo = `${variables.owner}/${variables.name}`;
+        const bare = githubRepo(home, repo);
+        const file = join(bare, "protection.json");
+        if (!existsSync(bare)) return result(false, "Not Found");
+        const nodes = existsSync(file) ? [JSON.parse(readFileSync(file, "utf8"))] : [];
+        const name = readFileSync(join(bare, "HEAD"), "utf8").trim().replace("ref: refs/heads/", "");
+        const isEmpty = !existsSync(join(bare, "refs/heads", name));
+        const signer = existsSync(join(bare, "signer")) ? readFileSync(join(bare, "signer"), "utf8") : "owner";
+        const listing = isEmpty ? "" : (await realGit(home, ["--git-dir", bare, "ls-tree", "HEAD"])).output.trim();
+        const entries = listing.split("\n").filter(Boolean).map((line) => {
+          const [mode, type] = line.split(" ");
+          return { mode: parseInt(mode!, 8), type, name: line.split("\t")[1] };
+        });
+        const repository = { id: repo, nameWithOwner: repo, visibility: "PRIVATE", viewerPermission: "ADMIN", isEmpty,
+          defaultBranchRef: isEmpty ? null : { name, branchProtectionRule: nodes[0] ?? null, target: {
+            oid: readFileSync(join(bare, "refs/heads", name), "utf8").trim(), tree: { entries },
+            signature: signer === "unsigned" ? null : { isValid: true, signer: { id: signer } },
+          } }, branchProtectionRules: { totalCount: nodes.length, nodes } };
+        return result(true, JSON.stringify({ data: { viewer: { id: "owner", login: "nora" }, repository } }));
+      }
       if (line === "gh api user --jq .id") return result(true, "1\n");
       if (line === "gh api --hostname github.com meta --jq .ssh_keys[]") return result(true, `${fakeGitHubHostKeys.join("\n")}\n`);
       if (line === "gh api meta --jq .ssh_keys[]") return result(true, `${enterpriseHostKeys.join("\n")}\n`);

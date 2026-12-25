@@ -5,6 +5,7 @@ import type { AiPlan, PackManifest, Profile, ProfileFile, ProfileSource, Setting
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import { profileSourceOf } from "../profile/profile-source.ts";
 import type { Machine } from "./commands.ts";
+import { orgProfile } from "./org-profile.ts";
 import { defaultEngine, defaultSources } from "./defaults.ts";
 import { legacyProfileFileName, profileFile, profileFileName } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
@@ -206,11 +207,13 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   return { gh, login, exists, name, org, team, dir, found, personal };
 }
 
-async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
+async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, choice?: unknown) {
   const located = await locate(machine, home, packs, picked, current);
   const { found, personal, login, dir } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
-  if (found) await checkout(machine, home, dir, found);
+  if (found) {
+    await checkout(machine, home, dir, found, await profilePolicy(machine, dir, found, login, choice));
+  }
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
   return { ...located, movable };
 }
@@ -226,14 +229,14 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
-  const { found, dir } = await lookUp(machine, home, packs, picked);
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], choice?: unknown): Promise<Profile | undefined> {
+  const { found, dir } = await lookUp(machine, home, packs, picked, undefined, choice);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
 async function makeProfile(context: ProfileContext): Promise<void> {
   const { terminal, machine, home, draft } = context;
-  const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
+  const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current, draft.settings?.[ownerSetting]);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
@@ -253,6 +256,7 @@ async function makeProfile(context: ProfileContext): Promise<void> {
   const choice = await confirm(context, proposed, others, inOrg && !found ? org : undefined, github(machine), sharesAtConfirm, owned === "own", shareOrg);
   if (choice.existing && choice.profile) return adoptProfile(context, choice.profile, dir, login);
   let profileRepo = found ?? inOrg ?? choice.profile ?? own;
+  let protectedBranch: string | undefined;
   if (!found) {
     await refuseOtherClone(machine, dir, profileRepo);
     const made = await create(profileRepo);
@@ -263,8 +267,8 @@ async function makeProfile(context: ProfileContext): Promise<void> {
       profileRepo = own;
       await refuseOtherClone(machine, dir, own);
       await gh("repo", "create", own, "--private", "--description", "My Hedge profile");
-    } else if (made.code !== 0 && !same(profileRepo, team)) throw new Error(`gh repo create failed: ${lastLine(made.output)}`);
-    if (same(profileRepo, team)) await requirePrivate(machine, profileRepo);
+    } else if (made.code !== 0) throw new Error(`gh repo create failed: ${lastLine(made.output)}`);
+    if (same(profileRepo, team)) protectedBranch = await orgProfile(machine, profileRepo, login, true);
     else {
       const marked = await machine.exec(["gh", "repo", "edit", profileRepo, "--add-topic", profileTopic(login)]);
       if (marked.code !== 0) throw new Error(`Hedge made ${profileRepo} but could not mark it as your profile (${lastLine(marked.output)}). Run gh repo edit ${profileRepo} --add-topic ${profileTopic(login)}, then run hedge setup again.`);
@@ -282,7 +286,7 @@ async function makeProfile(context: ProfileContext): Promise<void> {
     terminal.print(`    To keep it in your account and stop this note, run: hedge set ${ownerSetting}=own`);
   }
 
-  if (!found) await checkout(machine, home, dir, profileRepo);
+  if (!found) await checkout(machine, home, dir, profileRepo, protectedBranch);
   const target = await saveTarget(machine, dir);
   await context.signCommits();
   await git(machine, dir, "config", "user.name", login);
@@ -310,10 +314,11 @@ async function makeProfile(context: ProfileContext): Promise<void> {
 }
 
 async function adoptProfile({ terminal, machine, home, adopted, packs }: ProfileContext, repo: string, dir: string, login: string): Promise<void> {
+  const branch = await profilePolicy(machine, dir, repo, login);
   const fresh = !existsSync(dir);
   let target: PushTarget;
   try {
-    await checkout(machine, home, dir, repo);
+    await checkout(machine, home, dir, repo, branch);
     const profile = await loadProfile(dir);
     refuseOtherOwner(repo, true, profile.settings?.[ownerSetting], login, profileOrg(packs(), profile.packs ?? []), dir);
     target = await saveTarget(machine, dir);
@@ -511,9 +516,52 @@ async function refuseOtherClone(machine: Machine, dir: string, repo: string) {
   if (other !== undefined) throw new Error(`${dir} is a clone of ${other ? (githubRepoOf(other) ?? "another remote") : "nothing"}, not ${repo}. Move it away or point its origin at ${repo}, then run hedge setup again.`);
 }
 
-async function checkout(machine: Machine, home: string, dir: string, repo: string) {
+async function checkBranch(machine: Machine, dir: string, repo: string, protectedBranch?: string) {
+  if (!protectedBranch) return;
+  const target = await saveTarget(machine, dir);
+  if (target.remoteRef.replace(/^refs\/heads\//, "") !== protectedBranch) throw new Error(`Use the protected branch ${protectedBranch} of ${repo} for your profile.`);
+}
+
+async function profilePolicy(machine: Machine, dir: string, repo: string, login: string, choice?: unknown) {
+  if (same(owner(repo), login)) {
+    const [canonical, kind] = (await github(machine).gh("api", `repos/${repo}`, "--jq", "[.full_name, .owner.type] | @tsv")).split("\t");
+    if (!same(canonical, repo) || kind !== "User") throw new Error(`GitHub resolves ${repo} to a different owner or name. Check the repository and update the profile origin before running setup again.`);
+    return;
+  }
+  await refuseOtherClone(machine, dir, repo);
+  refuseLinks(dir, repo);
+  const selected = choice ?? savedSettings(dir)[ownerSetting];
+  if (selected === "own") refuseOtherOwner(repo, true, selected, login, owner(repo), dir);
+  if (selected !== undefined && selected !== "org") throw new Error(`Check the saved ${ownerSetting} before changing profile permissions.`);
+  const tracked = existsSync(join(dir, ".git")) ? (await saveTarget(machine, dir)).remoteRef.replace(/^refs\/heads\//, "") : undefined;
+  return orgProfile(machine, repo, login, false, tracked, selected === "org");
+}
+
+export async function protectConfiguredProfile(machine: Machine, dir: string, choice?: string) {
+  if (!existsSync(join(dir, ".git"))) return "local";
+  const origin = await machine.exec(["git", "-C", dir, "config", "--get-all", "remote.origin.url"]);
+  if (origin.code === 1) return "local";
+  // Git applies insteadOf rules before it fetches, even to local paths.
+  const destination = await machine.exec(["git", "-C", dir, "remote", "get-url", "--all", "origin"]);
+  const url = origin.stdout.replace(/\n$/, "");
+  const target = destination.stdout.replace(/\n$/, "");
+  const repo = githubRepoOf(url);
+  const local = (value: string) => value.startsWith("file:///") || (value.length > 0 && !value.includes(":"));
+  const identified = repo ? local(target) || githubRepoOf(target)?.toLowerCase() === repo.toLowerCase() : local(url) && local(target);
+  if (origin.code !== 0 || destination.code !== 0 || url.includes("\n") || target.includes("\n") || !identified) {
+    throw new Error("Hedge could not verify the profile origin. Set one origin URL in the form https://github.com/OWNER/REPO.git and check Git URL rewrites before running setup again.");
+  }
+  if (!repo) return "verified";
+  const login = await github(machine).login().catch(() => undefined);
+  if (!login) return "sign-in";
+  await profilePolicy(machine, dir, repo, login, choice);
+  return "verified";
+}
+
+async function checkout(machine: Machine, home: string, dir: string, repo: string, protectedBranch?: string) {
   if (existsSync(join(dir, ".git"))) {
     await refuseOtherClone(machine, dir, repo);
+    await checkBranch(machine, dir, repo, protectedBranch);
     if (await takeOrigin(machine, home, dir)) throw new Error(`${bothChanged(dir, repo)} Move ${dir} away, then run hedge setup again: it clones ${repo} and saves your answers on top.`);
     return refuseLinks(dir, repo);
   }
@@ -521,6 +569,7 @@ async function checkout(machine: Machine, home: string, dir: string, repo: strin
   await mkdir(join(dir, ".."), { recursive: true });
   const cloned = await machine.exec(["git", "clone", "-q", `https://github.com/${repo}.git`, dir]);
   if (cloned.code !== 0) throw new Error(`could not clone ${repo}: ${lastLine(cloned.output)}`);
+  await checkBranch(machine, dir, repo, protectedBranch);
   refuseLinks(dir, repo);
 }
 

@@ -7,7 +7,7 @@ import { git, gitEnv, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { inSigningHome, signingEnv, type SignedGitHub } from "../testing/signed-github.ts";
 import { defaultSources } from "./defaults.ts";
 import { profileGuide, profilePath } from "./profile.ts";
-import { fakeMachine, hedgeSetup, fakeGitHubHostKeys, githubRepo, machineFile, markRepo, ownedRepos, pushedAnswers, repoTopics } from "./testing.ts";
+import { fakeMachine, hedgeSetup, fakeGitHubHostKeys, githubRepo, machineFile, markRepo, ownedRepos, protectRepo, pushedAnswers, repoTopics } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -360,13 +360,13 @@ describe("hedge setup profile", () => {
     expect(JSON.parse(await spawnGit(dotfiles, "show", "hub:hedge.json")).plan).toBe("codex");
   });
 
-  test("uses the org repo when its creation reports a failure but the repo was made", async () => {
+  test("stops before checkout when a failed creation leaves an org repo with uncertain ownership", async () => {
     const home = temp.make("home-");
     const result = await teamSetup(home, starter, ["", "", ""], { createFailsAfterMaking: "acme" });
-    expect(result.code).toBe(0);
-    expect(result.output).toContain("  ✓ Created the private repo acme/nora-hedge in the acme org");
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("gh repo create failed");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
-    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("posthog");
+    expect(existsSync(profilePath(home))).toBe(false);
   });
 
   test("stops when it cannot tell whether a failed org create made the repo, and creates no personal profile", async () => {
@@ -634,6 +634,7 @@ describe("hedge setup finds the profile before it makes one", () => {
   test.each(lookups)("$name", async ({ repos, marked = {}, inUse, team, uses }) => {
     const home = temp.make("home-");
     for (const repo of repos) await spawnGit(home, "init", "-q", "--bare", "-b", "main", githubRepo(home, repo));
+    for (const repo of repos) if (repo.startsWith("acme/")) protectRepo(home, repo);
     for (const [repo, login] of Object.entries(marked)) markRepo(home, repo, `hedge-for-${login}`);
     if (inUse) {
       await spawnGit(home, "clone", "-q", githubRepo(home, inUse), profilePath(home));
@@ -771,6 +772,7 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
 
   async function seededRepo(home: string, repo: string, { settings = {}, workflows = {}, packs = ["pull-requests"], sources = defaultSources, answers = "hedge.json", branch = "main", also = () => {} }: Seed = {}) {
     await spawnGit(home, "init", "-q", "--bare", "-b", branch, githubRepo(home, repo));
+    protectRepo(home, repo);
     const work = temp.make("seed-");
     await spawnGit(work, "clone", "-q", githubRepo(home, repo), "clone");
     await spawnGit(join(work, "clone"), "checkout", "-q", "-b", branch);
@@ -1084,12 +1086,15 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
   ])("stops on a linked $name in a profile it finds by its usual name, before it reads or writes through the link", async ({ file }) => {
     const home = temp.make("home-");
     await seededRepo(home, "acme/nora-hedge", { answers: file === "hedge.json" ? "answers.json" : "hedge.json", also: (clone) => (file === "hedge.json" && rmSync(join(clone, "hedge.json"), { force: true }), symlinkSync("../../outside-the-profile", join(clone, file))) });
+    const rule = join(githubRepo(home, "acme/nora-hedge"), "protection.json");
+    rmSync(rule, { force: true });
     mkdirSync(join(outside(home), ".."), { recursive: true });
     writeFileSync(outside(home), "not a profile\n");
 
     const result = await teamSetup(home, starter, ["", ""]);
 
     expect(result.code).toBe(1);
+    expect(existsSync(rule)).toBe(false);
     expect(result.output).toContain(`hedge: acme/nora-hedge holds ${file} as a link.`);
     expect(readFileSync(outside(home), "utf8")).toBe("not a profile\n");
     expect(await remoteLog(home, "acme/nora-hedge")).toBe("My profile");
