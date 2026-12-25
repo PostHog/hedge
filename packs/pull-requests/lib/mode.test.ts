@@ -19,6 +19,7 @@ const modeOf = async (events: LedgerEvent[], threads: ShellThread[], at: string,
 const temp = tempDirs();
 afterEach(() => { cleanFixtures(); temp.cleanup(); });
 
+const { GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM } = gitEnv;
 const settings = (values: Record<string, unknown>) => ({ HEDGE_SETTINGS: JSON.stringify(values) });
 const thread = (id: string, parent?: string): ShellThread => ({ id, title: id, projectId: "p", status: "idle", ...parent ? { lineage: { parentThreadId: parent } } : {} });
 const grant = (mode: ModeGrant["mode"], target: string, at = "2026-11-27T08:00:00.000Z"): ModeGrant => ({ type: "mode", mode, for: target, words: `2026-11-27 "mode ${mode}"`, thread: target, message: `m-${mode}-${at}`, machine: "box", at });
@@ -198,7 +199,7 @@ describe("hedge mode", () => {
   const typed = (text: string, where = "conductor"): ThreadWord => ({ thread: where, id: `t-${text}`, text, answered: "", at: "2026-11-27T08:00:00.000Z", source: "typed" });
   const context = (words: ThreadWord[], threads: ShellThread[], printed: string[]): ModeContext => {
     const home = temp.make("mode-home-");
-    return { home, cwd: home, env: settings({}), print: (text) => printed.push(text), threadWords: async (id) => words.filter((one) => one.thread === id), threads: async () => threads, repository: () => "own/tools" };
+    return { home, cwd: home, env: { ...settings({}), GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM }, print: (text) => printed.push(text), threadWords: async (id) => words.filter((one) => one.thread === id), threads: async () => threads, repository: () => "own/tools" };
   };
   const threads = [thread("conductor"), thread("lane", "conductor"), thread("lane-2", "conductor"), thread("side-fix")];
   const noGrant = "Mode: Supervised\nfrom: no grant for this thread or its repository";

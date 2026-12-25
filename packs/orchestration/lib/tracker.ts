@@ -4,7 +4,7 @@ const repositoryPath = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
 export function mapTracker(setting: string | undefined, profileDir: string | undefined): string {
   if (setting) return setting;
   if (!profileDir) return "";
-  const origin = Bun.spawnSync(["git", "-C", profileDir, "remote", "get-url", "origin"], { stdout: "pipe", stderr: "ignore" });
+  const origin = Bun.spawnSync(["git", "-C", profileDir, "remote", "get-url", "origin"], { env: process.env, stdout: "pipe", stderr: "ignore" });
   return origin.exitCode === 0 ? githubRepository(origin.stdout.toString().trim()) ?? "" : "";
 }
 
