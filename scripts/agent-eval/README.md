@@ -16,8 +16,10 @@ during a run: the containers read it live.
 
 ## Read the score
 
-- **passed** counts the sessions whose result is right. A session that ended in an error counts as not scored.
+- **passed** counts the sessions whose result is right. One that runs out of time is wrong. One that ended in another error,
+  or whose hooks did not start, counts as not scored.
 - **refused calls** is the mean number of calls that a hook refused. A refusal the agent recovers from costs a turn, not the pass.
+- The home is built with this checkout's `src/`, so a change to how Hedge writes a home does not show.
 - Compare two checkouts with the same cases and at least 5 runs each. A difference of one or two passes can be chance.
 
 ## Cases

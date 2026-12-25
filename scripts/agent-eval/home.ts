@@ -41,9 +41,8 @@ export async function writeHome(home: string, engineDir: string, standIns: strin
 export function stageCheckout(from: string, to: string) {
   const listed = Bun.spawnSync(["git", "-C", from, "ls-files", "-z"]);
   if (!listed.success) throw new Error(`${from} is no Git checkout`);
+  mkdirSync(join(to, "node_modules"), { recursive: true });
   for (const file of listed.stdout.toString().split("\0")) {
     if (file && !file.startsWith("scripts/") && existsSync(join(from, file))) cpSync(join(from, file), join(to, file), { recursive: true, verbatimSymlinks: true });
   }
 }
-
-export const copyHome = (from: string, to: string) => cpSync(from, to, { recursive: true, verbatimSymlinks: true });

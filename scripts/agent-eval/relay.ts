@@ -1,11 +1,8 @@
-import { chmodSync, rmSync } from "node:fs";
-
 const hop = ["host", "connection", "content-length", "transfer-encoding", "accept-encoding"];
 
 /** Passes model calls from a container without a network to the model API. The key stays on this side of the socket. */
 export function hostRelay(socket: string, upstream: string, key: string) {
-  rmSync(socket, { force: true });
-  const server = Bun.serve({
+  return Bun.serve({
     unix: socket,
     async fetch(request) {
       const { pathname, search } = new URL(request.url);
@@ -21,8 +18,6 @@ export function hostRelay(socket: string, upstream: string, key: string) {
       return new Response(answer.body, { status: answer.status, headers: reply });
     },
   });
-  chmodSync(socket, 0o666);
-  return server;
 }
 
 if (import.meta.main) {

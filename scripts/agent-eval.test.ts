@@ -84,6 +84,12 @@ describe("reading a session", () => {
     expect(run.reply).toContain("12 package checks");
   });
 
+  test("a session whose hooks did not start is no score", () => {
+    const hook = (outcome: string) => line({ type: "system", subtype: "hook_response", hook_event: "SessionStart", outcome, stderr: "Cannot find package" });
+    expect(readStream(`${hook("error")}\n${done("All done.")}`).hookError).toContain("Cannot find package");
+    expect(readStream(`${hook("success")}\n${done("All done.")}`).hookError).toBeUndefined();
+  });
+
   test.each([
     ["no result", call("a", "Bash", { command: "ls" })],
     ["an empty reply", done("  ")],

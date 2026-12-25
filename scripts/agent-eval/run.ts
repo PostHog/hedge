@@ -24,7 +24,7 @@ const refusal = /Hedge (?:blocked|refused) this|<tool_use_error>Blocked:|^Blocke
 export const refusals = (run: Pick<Run, "bash" | "tools">) => [...run.bash.filter(({ refused }) => refused).map(({ command }) => command), ...run.tools.filter(({ refused }) => refused).map(({ name, input }) => `${name} ${input}`)];
 
 type Block = { type: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; text?: string; is_error?: boolean };
-type Line = { type: string; subtype?: string; is_error?: boolean; result?: string; total_cost_usd?: number; num_turns?: number; duration_ms?: number; message?: { model?: string; content?: Block[] | string } };
+type Line = { type: string; subtype?: string; hook_event?: string; outcome?: string; stderr?: string; is_error?: boolean; result?: string; total_cost_usd?: number; num_turns?: number; duration_ms?: number; message?: { model?: string; content?: Block[] | string } };
 
 const textOf = (content: unknown): string => typeof content === "string" ? content : Array.isArray(content) ? content.map((block) => textOf((block as Block).text ?? "")).join("\n") : "";
 
@@ -52,5 +52,8 @@ export function readStream(stream: string) {
   const last = lines.findLast(({ type }) => type === "result");
   const reply = last?.result?.trim() ?? "";
   const error = broken ? "the session log holds a line that is no JSON" : !last ? "the session printed no result" : last.is_error || last.subtype !== "success" ? `the session ended with ${last.subtype}: ${reply.slice(0, 200)}` : reply ? undefined : "the final reply is empty";
-  return { reply, bash, tools, error, cost: last?.total_cost_usd ?? 0, turns: last?.num_turns ?? 0, seconds: Math.round((last?.duration_ms ?? 0) / 1000), model: lines.find(({ type }) => type === "assistant")?.message?.model };
+  // Without its hooks a session shows nothing about the checkout, and it would look like one that no guard ever refused.
+  const failed = lines.find(({ subtype, hook_event, outcome }) => subtype === "hook_response" && hook_event === "SessionStart" && outcome === "error");
+  const hookError = failed && `a hook of the checkout did not start: ${failed.stderr?.slice(0, 200)}`;
+  return { reply, bash, tools, error, hookError, cost: last?.total_cost_usd ?? 0, turns: last?.num_turns ?? 0, seconds: Math.round((last?.duration_ms ?? 0) / 1000), model: lines.find(({ type }) => type === "assistant")?.message?.model };
 }

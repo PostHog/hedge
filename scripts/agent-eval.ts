@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { gradeSession } from "./agent-eval/grade.ts";
-import { copyHome, stageCheckout, writeHome } from "./agent-eval/home.ts";
+import { stageCheckout, writeHome } from "./agent-eval/home.ts";
 import { hostRelay } from "./agent-eval/relay.ts";
 import { type Case, type Grade, refusals } from "./agent-eval/run.ts";
 
@@ -70,6 +70,8 @@ async function main(args: string[]) {
   const { key, upstream } = modelAccess(process.env);
   const cases = (await loadCases()).filter(({ name, split }) => (!options.names.length || options.names.some((part) => name.includes(part))) && (!options.split || split === options.split));
   if (!cases.length) throw new UsageError("no case matches");
+  const modules = join(options.hedge, "node_modules");
+  if (!existsSync(modules)) throw new UsageError(`Run bun install in ${options.hedge} first: its hooks need their packages`);
   if (options.out === "" || options.out && existsSync(options.out)) throw new UsageError("--out takes the path of a new folder");
   const out = resolve(options.out ?? mkdtempSync(join(tmpdir(), "agent-eval-")));
   mkdirSync(out, { recursive: true });
@@ -89,14 +91,14 @@ async function main(args: string[]) {
     const log = join(out, `${item.name}-${run}`);
     const home = join(log, "home");
     mkdirSync(join(log, "log"), { recursive: true });
-    copyHome(template, home);
+    cpSync(template, home, { recursive: true, verbatimSymlinks: true });
     mkdirSync(join(log, "grade"));
     const container = (mounts: string[], more: string[]) => Bun.spawn(["docker", "run", "--rm", "--init", "--network", "none", "--memory", "3g", "--user", `${process.getuid!()}:${process.getgid!()}`, "-e", "HOME=/home/dev",
       ...[`${home}:/home/dev`, `${process.execPath}:/usr/local/bin/bun:ro`, ...mounts].flatMap((mount) => ["-v", mount]), ...more], { stdout: "ignore", stderr: "pipe" });
     // The session sees its task, its world and the staged checkout, never a grader.
     const world = ["prompt.md", "setup.sh", "gh.json"].filter((name) => existsSync(join(item.dir, name))).map((name) => `${join(item.dir, name)}:/case/${name}:ro`);
-    const session = container([`${join(log, "log")}:/log`, ...world, ...["enter.sh", "relay.ts", "bin"].map((name) => `${join(here, name)}:/eval/${name}:ro`), `${checkout}:${options.hedge}:ro`, `${join(scratch, "model.sock")}:/run/eval/model.sock`, `${claudePath}:/usr/local/bin/claude:ro`],
-      ["-e", `EVAL_MODEL=${options.model}`, "-e", `EVAL_EFFORT=${options.effort}`, "-e", "EVAL_TIMEOUT=600", image, "bash", "/eval/enter.sh"]);
+    const session = container([`${join(log, "log")}:/log`, ...world, ...["enter.sh", "relay.ts", "bin"].map((name) => `${join(here, name)}:/eval/${name}:ro`), `${checkout}:${options.hedge}:ro`, `${realpathSync(modules)}:${modules}:ro`, `${join(scratch, "model.sock")}:/run/eval/model.sock`, `${claudePath}:/usr/local/bin/claude:ro`],
+      ["-e", `EVAL_MODEL=${options.model}`, "-e", `EVAL_EFFORT=${options.effort}`, image, "bash", "/eval/enter.sh"]);
     const stderr = await new Response(session.stderr).text();
     const exit = await session.exited;
     const grader = container([`${join(log, "log")}:/log:ro`, `${join(log, "grade")}:/grade`, `${here}:/eval:ro`, `${item.dir}:/case:ro`], [image, "timeout", "-k", "5", "60", "bun", "/eval/grade.ts", "/home/dev", "/log/stream.jsonl", "/case/grade.ts", "/grade/grade.json"]);
@@ -105,9 +107,11 @@ async function main(args: string[]) {
     const graded = join(log, "grade/grade.json");
     if (!existsSync(graded) || !lstatSync(graded).isFile()) return { name: item.name, split: item.split, run, pass: false, why: "the grader wrote no answer", error: `the grader wrote no answer: ${graderError.slice(0, 200)}`, refused: [], cost: 0, turns: 0, seconds: 0 };
     const { read, grade } = JSON.parse(readFileSync(graded, "utf8")) as Awaited<ReturnType<typeof gradeSession>>;
-    const problem = read.error ?? (exit ? `the session ended with exit code ${exit}` : undefined);
+    // An agent that never finishes gave a wrong answer. Every other early end says nothing about the checkout.
+    const slow = exit === 124 && !read.hookError;
+    const problem = slow ? undefined : read.hookError ?? read.error ?? (exit ? `the session ended with exit code ${exit}` : undefined);
     const error = problem && `${problem} ${stderr.slice(0, 200)}`.trim();
-    const result = { name: item.name, split: item.split, run, ...error ? { pass: false, why: error, error } : grade, refused: refusals(read), cost: read.cost, turns: read.turns, seconds: read.seconds, model: read.model };
+    const result = { name: item.name, split: item.split, run, ...error ? { pass: false, why: error, error } : slow ? { pass: false, why: "ran out of time" } : grade, refused: refusals(read), cost: read.cost, turns: read.turns, seconds: read.seconds, model: read.model };
     console.error(`${error ? "?" : result.pass ? "PASS" : "FAIL"} ${item.name} ${run}: ${result.why}`);
     return result;
   }
