@@ -412,7 +412,7 @@ test("publish pushes nothing while a changed note has lost a fact, and pushes on
   const { home, worktree } = await dreamWorktree();
   commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
   const before = mainOf(home, "rev-parse", "main");
-  const { io, said } = quietIo(home, { git: realGit, factReader: () => async () => ({ facts: [{ fact: "The rule holds.", source: "A fact." }] }), factFinder: () => async () => ({ places: [] }) });
+  const { io, said } = quietIo(home, { git: realGit, factReader: () => async () => ({ facts: ["The rule holds."] }), factFinder: () => async () => ({ places: [] }) });
 
   expect(await dreamCommand(["publish", worktree], io)).toBe(1);
   expect(said.join("\n")).toMatch(/Lost: tech\/rule#[0-9a-f]{8}: The rule holds\./);
@@ -431,7 +431,7 @@ test("publish checks the facts again when main moved during the first check", as
   commit(worktree, "Delete: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
   let checks = 0;
   const { io, said } = quietIo(home, {
-    git: realGit, factReader: () => async () => ({ facts: [{ fact: "The rule holds.", source: "A fact." }] }),
+    git: realGit, factReader: () => async () => ({ facts: ["The rule holds."] }),
     factFinder: () => async () => {
       if (checks++ === 0) {
         commit(laptop, "memory: laptop", { "memory/copy.md": note("copy", {}, "Nothing.") });
