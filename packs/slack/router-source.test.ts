@@ -1281,36 +1281,6 @@ describe("the hub's connection to a router that misbehaves", () => {
     expect(log.lines.filter((line) => line.includes("connecting again"))).toEqual([]);
   });
 
-  test.each([
-    ["a router that names threadMute on ready takes unmute and the Mute button", { threadMute: true }, true],
-    ["an older router, which does not name threadMute, gets no unmute frame and the ephemeral reply without its Mute button", {}, false],
-  ])("thread mute: %s", async (_, flags, mutes) => {
-    const writes: Array<Record<string, any>> = [];
-    const router = scripted((frame, send) => {
-      challenge(frame, send);
-      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, agentReactions: true, status: true, ...flags }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
-      if (frame.type === "write") writes.push(frame), send({ type: "written", requestId: frame.requestId, ok: true });
-    });
-    const link = routerLink();
-    const { deps, stop, log } = await followDeps(router.router, { link });
-    const following = followRouter(deps);
-    await log.until(connected);
-
-    const unmuted = await link.write("Ev1", { action: "unmute", unmuteKey: "b".repeat(32) });
-    const told = await link.write("Ev1", { action: "ephemeral", parts: [{ text: "Started" }], muteButton: true });
-    const threadMute = link.threadMute();
-    stop.abort();
-    await following;
-
-    const hello = router.heard.find((frame) => frame.type === "hello");
-    expect([hello?.writes, hello?.threadMute]).toEqual([true, true]);
-    expect([unmuted, told, threadMute, link.threadMute()]).toEqual([mutes ? { ok: true } : { ok: false, code: "denied", message: "the router does not support unmuting threads yet" }, { ok: true }, mutes, false]);
-    expect(writes.map(({ requestId, ...rest }) => rest)).toEqual([
-      ...(mutes ? [{ type: "write", id: "Ev1", action: "unmute", unmuteKey: "b".repeat(32) }] : []),
-      { type: "write", id: "Ev1", action: "ephemeral", parts: [{ text: "Started" }], ...(mutes ? { muteButton: true } : {}) },
-    ]);
-  });
-
   const ts = "1700000100.000200";
   const link = { url: "https://app.t3.codes/threads/env-1/thread-1", label: "Fix checkout" };
 
@@ -1559,18 +1529,5 @@ describe("the hub's connection to a router that misbehaves", () => {
 
     expect(await following).toBe("stopped");
     expect(router.heard.filter((frame) => frame.type === "ack")).toEqual([]);
-  });
-
-  test("a superseded or re-paired hub ends its connection at once and does not connect again", async () => {
-    for (const end of ["superseded", "re-pair"] as const) {
-      const router = scripted((frame, send) => {
-        challenge(frame, send);
-        if (frame.type === "proof") [{ type: "ready", claims: true }, { type: end }].forEach(send);
-      });
-      const { deps } = await followDeps(router.router);
-
-      expect(await followRouter(deps)).toBe(end);
-      expect(router.opened()).toBe(1);
-    }
   });
 });

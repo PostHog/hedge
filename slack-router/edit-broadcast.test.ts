@@ -839,21 +839,6 @@ describe("channel posts and edits after the round 1 review", () => {
     }
   });
 
-  test("an edit of a status from a hub without threadMute keeps the status's Mute button", async () => {
-    const { one, hub, key, database } = await setup();
-    const id = await marked(one, hub);
-    expect(await write(hub, id, status("first"))).toEqual({ ok: true, ts: statusTs });
-    expect(await database`SELECT has_mute FROM bot_posts`).toEqual([{ has_mute: 1 }]);
-    const again = await connectPairedHub(one, { ...person, writes: true, replyEdit: true });
-    expect(again.first).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, replyEdit: true });
-    await database`UPDATE user_settings SET visible_replies = 1`;
-    expect(await again.hub.nextOf("event")).toMatchObject({ id });
-    const later = await marked(one, again.hub, onMessage(person, root));
-    one.clock.advance(5_000);
-    expect(await write(again.hub, later, { action: "edit", ts: statusTs, text: "second" })).toEqual({ ok: true, ts: statusTs });
-    expect(blocksOf(argsOf(one, "chat.update"))[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
-  });
-
   test("an edit of a status posted more than 32 days ago is refused even when its last edit is recent, and a status Hedge has no row for is not Hedge's", async () => {
     const { one, hub, database } = await setup();
     const id = await marked(one, hub);

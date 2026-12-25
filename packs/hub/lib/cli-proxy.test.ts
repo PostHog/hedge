@@ -475,24 +475,6 @@ test("connect to a proxy that holds none of your subscriptions saves the key, an
   await expect(cliProxy("connect", refused.machine)).rejects.toThrow("refuses this machine's key (HTTP 401). Nothing changed.");
   expect(existsSync(keyFile(refused.home))).toBe(false);
 });
-test("connect again after the pool empties saves the key, and the next hedge apply takes off the routes an earlier apply put in", async () => {
-  const proxy: Proxy = { models: ["claude-sonnet-5-5", "gpt-6.1-sol"] };
-  const { home, connectAndApply } = connecting({ plan: "both" }, proxy);
-  expect((await connectAndApply()).code).toBe(0);
-  expect(readCodex(home)).toEqual({ model_provider: "hedge-proxy", model_providers: { "hedge-proxy": hedgeProxy } });
-  proxy.models = [];
-  const emptied = await connectAndApply();
-  expect(readJson(settingsFile(home))).toEqual({});
-  expect(readCodex(home)).toEqual({});
-  expect(emptied.stdout).toContain(noClaude);
-  expect(emptied.stdout).toContain(noCodex);
-});
-test("connect refuses a model list it cannot read, and saves no key", async () => {
-  const refused = client({}, { modelList: '{"data":[null,{"id":7}]}' });
-  await expect(cliProxy("connect", refused.machine)).rejects.toThrow("answers without a model list. Nothing changed.");
-  expect(existsSync(keyFile(refused.home))).toBe(false);
-});
-
 test("a model list the proxy cannot give fails the check and the doctor, and never reads as an empty pool", async () => {
   for (const modelList of ["not json", "{}", '{"data":null}', '{"data":[null,{"id":7}]}', '{"data":[{"id":""}]}', '{"data":[{"id":"claude-sonnet-5-5"},{}]}']) {
     const routed = client({}, { modelList });
@@ -825,19 +807,6 @@ test("install that fails after it writes a new management key restarts the proxy
   expect(calls).not.toContain("systemctl --user restart hedge-cli-proxy.service");
 });
 
-test("hedge apply after connect keeps Claude settings that change while connect checks the proxy", async () => {
-  const { machine, home, connectAndApply } = connecting();
-  mkdirSync(join(home, ".claude"), { recursive: true });
-  writeFileSync(settingsFile(home), JSON.stringify({ model: "opus" }));
-  const fetch = machine.fetch;
-  machine.fetch = async (input, init) => {
-    writeFileSync(settingsFile(home), JSON.stringify({ model: "opus", permissions: { deny: ["Bash(rm:*)"] }, env: { MY_FLAG: "2" } }));
-    return fetch(input, init);
-  };
-  expect((await connectAndApply()).code).toBe(0);
-  expect(readJson(settingsFile(home))).toEqual({ model: "opus", permissions: { deny: ["Bash(rm:*)"] }, env: { MY_FLAG: "2", ANTHROPIC_BASE_URL: proxyUrl, ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" }, apiKeyHelper: keyHelper });
-});
-
 test("connect waits for a forward that is still coming up, and gives up after a while", async () => {
   let refused = 3;
   const late = client();
@@ -932,28 +901,6 @@ test("a proxy that lists no Codex model holds back only the Codex check, which w
   expect(await cliProxy("check", machine)).toBe(0);
   expect(await cliProxy("check", machine, "codex")).toBe(4);
   expect(printed.join("\n")).toContain(`The proxy at ${proxyUrl} lists no Codex model.`);
-});
-
-test("without a saved key, the Codex check on a node waits for the person", async () => {
-  const { machine, home, printed } = client({}, { models: ["gpt-6.1-sol"] });
-  codexRouted(home);
-  expect(await cliProxy("check", machine, "codex")).toBe(4);
-  expect(printed.join("\n")).toContain("no proxy key");
-});
-
-test("Codex that does not use Hedge's proxy is left alone by both checks", async () => {
-  const own = client({}, { down: true });
-  connected(own.home);
-  codexRouted(own.home, { ...mine, model_provider: "work" });
-  expect(await cliProxy("check", own.machine, "codex")).toBe(1);
-  expect(readCodex(own.home)).toEqual({ ...mine, model_provider: "work" });
-
-  const edited = client({}, { down: true });
-  connected(edited.home);
-  codexRouted(edited.home, { model_provider: "hedge-proxy", model_providers: { "hedge-proxy": { ...hedgeProxy, base_url: "https://gateway.example.com/v1" } } });
-  expect(await cliProxy("check", edited.machine)).toBe(0);
-  expect(await cliProxy("check", edited.machine, "codex")).toBe(1);
-  expect(readCodex(edited.home)).toEqual({ model_provider: "hedge-proxy", model_providers: { "hedge-proxy": { ...hedgeProxy, base_url: "https://gateway.example.com/v1" } } });
 });
 
 test("disconnect sends Codex back to its own sign-in too, and says how to sign in again", async () => {

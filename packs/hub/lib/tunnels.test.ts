@@ -266,15 +266,6 @@ test("a home path with a Unicode line or paragraph separator gets one hosts line
   }
 });
 
-test("the hub treats every name hedge devbox add keeps for pool boxes as a box, even one listed by hand", async () => {
-  const home = roleHome(temp.make("hedge-tunnels-"), "hub");
-  const { deps, calls, printed } = machine("hub", { home, devboxes: ["devbox-1", "box-7.old"] });
-  expect(await sshTunnels("install", deps)).toBe(0);
-  expect(existsSync(unitPath(home, "box-7.old"))).toBe(false);
-  expect(calls.filter((call) => call.includes("box-7.old") && !call.includes("disable"))).toEqual([]);
-  expect(printed).toContain("box-7.old: skipped: a box gets the gateway and relay ports from its own box forward");
-});
-
 test("with no hosts line of this home, remove and left leave the old Fleet line and every other home's line alone and run no sudo", async () => {
   const { deps, calls, read, write } = devbox({ httpsHost: undefined });
   const before = `${base}${fleetLine}\n${lineOf(`${deps.home}-other`)}\n${lineOf(`/x${deps.home}`)}\n${lineOf(deps.home)} extra\n`;

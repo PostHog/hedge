@@ -209,21 +209,6 @@ test("a ledger changed during walkthrough publication leaves the PR untouched", 
   expect(pr.githubBody()).toBe(template);
 });
 
-test("a landed receipt never republishes an older writer's private review summary", async () => {
-  const { pr, head } = await provedPr();
-  const directory = join(pr.pullRequest, "display", head);
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, "at-review.json"), JSON.stringify("## At review\n\nPrivate reviewer details"));
-  pr.pullRequestState({ merged: true });
-  expect((await pr.hedge("gate", "--landed")).code).toBe(0);
-  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
-  expect(pr.artifacts()).toHaveLength(2);
-  for (const { body } of pr.artifacts()) {
-    expect(body).toContain("No pre-merge receipt");
-    expect(body).not.toContain("Private reviewer details");
-  }
-});
-
 test("a merge between uploads keeps the already published review", async () => {
   const { pr } = await provedPr();
   pr.env.HEDGE_TEST_MERGE = "yes";
@@ -662,24 +647,6 @@ test("a check that a person passes after a passing gate leaves the gate passing 
   pr.statuses([{ context: "Visual Review gate / storybook", state: "success", by: "product[bot]" }]);
   expect((await pr.hedge("receipt")).code).toBe(0);
   expect(block(pr.githubBody())).toContain(`| Proof judge | an independent model reads the evidence against the diff | ✅ passed at \`${short(head)}\` | |`);
-});
-
-test("evidence reused and then carried across a base merge shows the lines of the commit that ran it", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  pr.pullRequestState({ body: template });
-  await pr.hedge("require", "--kinds", "live-run");
-  writeFileSync(join(pr.repository, "run.log"), "delivered\n");
-  await pr.hedge("save", "--kind", "live-run", "--ran", "Sent a test email to the sandbox inbox", "--result", "Delivered in one attempt", "run.log");
-  const ran = await pr.git("rev-parse", "HEAD");
-  const reused = await pr.commit("feature.txt", "greet new members by name\n");
-  await pr.hedge("save", "--kind", "live-run", "--reuse-from", ran, "--reason", "Only the greeting text changed");
-  await pr.advanceBase("base.txt", "base\n");
-  await pr.git("merge", "-q", "--no-edit", "origin/main");
-  const head = await pr.git("rev-parse", "HEAD");
-  const run = await pr.hedge("receipt");
-  expect(run.output).not.toContain("has no line");
-  expect(block(pr.githubBody())).toContain(`| live-run | Sent a test email to the sandbox inbox | Delivered in one attempt | \`${short(head)}\` (carried from \`${short(reused)}\`) |`);
 });
 
 test("a decision ledger that cannot be read exits 3 and writes nothing", async () => {

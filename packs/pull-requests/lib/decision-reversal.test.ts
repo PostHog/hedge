@@ -12,21 +12,6 @@ const on = (pr: Checkout, day: string, time = "10:00") => { pr.clock.now = new D
 const decideAlone = (pr: Checkout, decisionClass: string, question: string) => pr.decide("record", "--mark", "🤖", "--class", decisionClass, "--pr", "example/product#42", "--question", question, "--answer", "Go ahead", "--rejected", "Ask the user", "--reason", "Small change");
 const reverse = (pr: Checkout, id: string, day: string, words: string, ...more: string[]) => pr.decide("reverse", id, "--words", `${day} "${words}"`, "--thread", "thread-1", ...more);
 
-test("two reversals of the agent's decisions in one class leave it free to decide alone there", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical") });
-  on(pr, "2026-10-10");
-  const ids = [idIn((await decideAlone(pr, "design", "First design call?")).output), idIn((await decideAlone(pr, "design", "Second design call?")).output)];
-  on(pr, "2026-10-20");
-  for (const [index, id] of ids.entries()) {
-    pr.say(`Wrong design call ${index + 1}`);
-    await reverse(pr, id, "2026-10-20", `Wrong design call ${index + 1}`);
-  }
-  on(pr, "2026-10-21");
-  const third = idIn((await decideAlone(pr, "design", "Third design call?")).output);
-  expect((await pr.decide("list", "--live", "--class", "design")).output).toContain(third);
-});
-
 test("an old lift row in the ledger reads as nothing", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });

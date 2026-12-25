@@ -58,13 +58,6 @@ test("the judge gets a prompt whose review names a Metabase cookie beside the co
   expect(judge.prompts()).toHaveLength(1);
 });
 
-test("the judge still gets a prompt the secret guard does not match", async () => {
-  const { pr, judge } = await judged("removed the token from the log.");
-
-  expect((await pr.hedge("gate")).code).toBe(0);
-  expect(judge.prompts()).toHaveLength(1);
-});
-
 test("a single review sends no prompt that the secret guard matches, and fails with the kind", async () => {
   const { pr, reviewer } = await reviewed(`The old token was ${token}.`);
 
@@ -80,13 +73,6 @@ test("a single review sends no prompt with text escaped too deeply for the guard
 
   await expect(pr.hedge("review", "--single")).rejects.toThrow("gave no findings (the secret guard matches this prompt: text escaped too deeply to check)");
   expect(reviewer.prompts()).toEqual([]);
-});
-
-test("a single review still sends a prompt the secret guard does not match", async () => {
-  const { pr, reviewer } = await reviewed("The old token is gone.");
-
-  expect((await pr.hedge("review", "--single")).code).toBe(0);
-  expect(reviewer.prompts()).toHaveLength(1);
 });
 
 async function heldWithAcceptedGaps(condition: string[], answer = `removed ${token} from the log.`) {

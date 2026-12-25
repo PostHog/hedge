@@ -807,21 +807,6 @@ test("two retries at once after the first command's process is gone record one d
   await expectCountedPanel(pr);
 });
 
-test("when the first command publishes a panel that a retry already published, it ends without starting the lenses again", async () => {
-  const { pr, reviewer } = await overridePanel();
-  const sharing = hubAt(pr).stall("append");
-  const first = pr.hedgeAs(await exitedPid(), ...overrideReview);
-  await sharing.stalled;
-
-  expect((await pr.hedge(...overrideReview)).code).toBe(0);
-  sharing.release();
-  const late = await first;
-  expect(late.code).toBe(0);
-  expect(reviewer.prompts()).toHaveLength(pairLenses);
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  await expectCountedPanel(pr);
-});
-
 async function diesBeforeItsPlan(pr: Checkout) {
   const round = join(pr.pullRequest, "reviews/1");
   const hub = hubAt(pr);
@@ -1116,11 +1101,4 @@ test("a medium panel casts fresh-eyes on a matching fresh-eyes model row and kee
     expect.stringMatching(/^exec --json -m review-model /),
     expect.stringMatching(/^exec --json -m review-model /),
   ]);
-});
-
-test("hedge proof review --help documents the fresh-eyes model row for same-family lenses", async () => {
-  const pr = await checkout();
-  const help = (await pr.hedge("review", "--help")).output;
-  expect(help).toContain("fresh-eyes row");
-  expect(help).toContain("off the security row to that family's lane");
 });

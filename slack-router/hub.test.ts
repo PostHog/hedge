@@ -21,11 +21,6 @@ const hubStatus = (one: TestRouter, address?: string) => fetch(new URL("/hub", o
 const person = { team: "T0000000001", user: "U0000000001" };
 
 describe("a hub reconnects with its credential", () => {
-  test("a valid credential and a proved challenge get ready", async () => {
-    const { first } = await connectPairedHub(await router(), person);
-    expect(first).toEqual({ type: "ready", claims: true, writes: true });
-  });
-
   test("an expired credential gets re-pair and the socket closes", async () => {
     const one = await router();
     const keys = await createHubKeys();

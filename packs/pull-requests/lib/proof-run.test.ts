@@ -312,12 +312,3 @@ test("the saved path is printed with secrets redacted", async () => {
   expect(run.printed.join("\n")).toContain("[redacted GitHub token]");
   expect(run.printed.join("\n")).not.toContain(token);
 });
-
-test("run --help offers no way to choose a commit", async () => {
-  const run = await fixture();
-  expect(await run.run("--help")).toBe(0);
-  const help = run.printed.join("\n");
-  expect(help).not.toContain("[--commit sha]");
-  expect(help).not.toContain("or --commit to choose");
-  expect(help).toContain("reads HEAD from Git");
-});

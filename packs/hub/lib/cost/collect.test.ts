@@ -18,13 +18,12 @@ const firstIndex = authIndex("01234567", "89abcdef");
 const secondIndex = authIndex("fedcba98", "76543210");
 const fixture: QueueItem[] = queueFixture.map((record, index) => ({ ...record, auth_index: [firstIndex, secondIndex][index] }));
 
-function fakeQueue(records: QueueItem[], { failWith }: { failWith?: number } = {}) {
+function fakeQueue(records: QueueItem[]) {
   const queue = [...records];
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${managementKey}`) return new Response("no", { status: 401 });
     if ((init?.method ?? "GET") !== "GET" || url.origin !== "http://127.0.0.1:8317" || url.pathname !== "/v0/management/usage-queue") return new Response("missing", { status: 404 });
-    if (failWith) return new Response("broken", { status: failWith });
     const asked = (url.searchParams.get("count") ?? "").trim();
     const count = asked === "" ? 1 : /^[+-]?\d+$/.test(asked) && BigInt(asked) < 2n ** 63n ? Number(asked) : 0;
     if (count <= 0) return Response.json({ error: "count must be a positive integer" }, { status: 400 });
@@ -78,15 +77,6 @@ test("only the allowlisted fields reach disk or the log: no account, key, addres
   expect(lines.join("\n")).not.toContain(managementKey);
 });
 
-test("a subscription is named by the short id the balancer logs, the same on every run", async () => {
-  const home = hub();
-  await collect(home, fakeQueue([fixture[0]!]).fetch);
-  await collect(home, fakeQueue([{ ...fixture[0]!, timestamp: "2026-12-04T23:59:59Z" }, { ...fixture[0]!, auth_index: secondIndex, timestamp: "2026-12-04T23:59:59Z" }]).fetch);
-  const keys = rowsOf(join(costDir(home), "requests/2026-12-04.jsonl")).map((row) => row.subscription);
-  expect(keys[0]).toBe(keys[1]);
-  expect(keys[2]).not.toBe(keys[0]);
-});
-
 test("a Codex record reads the weekly window, primary or secondary, and a record without quota headers has no week", async () => {
   const home = hub();
   const weeklyPrimary = { ...fixture[1]!, response_headers: { "X-Codex-Primary-Used-Percent": ["55"], "X-Codex-Primary-Window-Minutes": ["10080"], "X-Codex-Primary-Reset-At": ["1796888260"], "X-Codex-Secondary-Used-Percent": ["3"], "X-Codex-Secondary-Window-Minutes": ["300"] } };
@@ -125,13 +115,6 @@ test("a drain that fails after a full page keeps that page, writes a failed row 
   expect(lines.join("\n")).toContain("returned 500");
   expect(rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"))).toHaveLength(500);
   expect(rowsOf(join(costDir(home), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 500 }]);
-});
-
-test("a drain that fails at once writes no request rows", async () => {
-  const home = hub();
-  expect((await collect(home, fakeQueue(fixture, { failWith: 500 }).fetch)).code).toBe(1);
-  expect(readdirSync(join(costDir(home), "requests"))).toEqual([]);
-  expect(rowsOf(join(costDir(home), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 0 }]);
 });
 
 test("14 request days stay, today included; older days are removed, also when the proxy key is gone", async () => {

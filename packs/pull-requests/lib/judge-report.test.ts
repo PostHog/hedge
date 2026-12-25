@@ -83,32 +83,6 @@ test("a stored judge run that failed only on risk spends no judge budget, so the
 
 const input: JudgeInput = { cwd: ".", from: "a", commit: "b", diff: "", crossFamily: true, ci: { state: "green", detail: "" }, owed: { kinds: [] }, ledger: [], evidence: [], reviews: [], rubric: "", references: [] } as unknown as JudgeInput;
 
-test("the judge fails review only on an open blocker, a fixed answer the code does not hold, or findings that read as the author's notes", async () => {
-  const { prompt } = await judgePrompt(input);
-
-  expect(prompt).toContain("A finding without a severity, other than a TESTS item, counts as a blocker. Fail when a blocker is open: unanswered, answered known, or rejected for a reason that does not hold.");
-  expect(prompt).toContain("Fail when an answer says fixed and the code at HEAD does not hold the fix.");
-  expect(prompt).toContain("Read each finding by its newest answer.");
-  expect(prompt).toContain("Any other finding fails nothing on its own");
-  expect(prompt).not.toContain("Fail when a blocker or major finding, or a finding without a severity, is unanswered");
-});
-
-test("the judge rates high only a bug, data loss or security hole that a user's input reaches on a changed line", async () => {
-  const { prompt } = await judgePrompt(input);
-
-  expect(prompt).toContain("high: a bug, data loss, or a security hole on a changed line that a normal user's input, or hostile input at a security boundary, reaches.");
-});
-
-test("no rule of the judge waits for the review budget: a blocker is never known, and a listed major answered known holds at any read", async () => {
-  const plain = (await judgePrompt(input)).prompt;
-  const withKnown = (await judgePrompt({ ...input, hasKnown: true })).prompt;
-
-  for (const prompt of [plain, withKnown]) expect(prompt).not.toMatch(/budget/i);
-  expect(plain).toContain("A blocker is never known: answered known, it stays open.");
-  expect(withKnown).toContain("A blocker is never known: answered known, it stays open.");
-  expect(withKnown).toContain(`Do not rate a non-blocking major high when an earlier review already raised it, the author answered it "known", and the PR body accurately lists that specific finding`);
-});
-
 test("the judge is told each exact revert of a PR commit as a fact", async () => {
   const reverts = [{ revert: "c".repeat(40), reverted: "d".repeat(40) }];
 

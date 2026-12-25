@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFi
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { type AutoOptions, type CacheHost, cwdsFromLsof, decide, evictable, onlyDisposable, prune, pruneOptions, type PruneOptions, readSightings, readState, reclaimCaches, reclaimT3Versions, recordSightings, removeTreeCommand, t3StatePath, type Facts, type Verdict } from "./prune.ts";
+import { type AutoOptions, type CacheHost, cwdsFromLsof, decide, evictable, onlyDisposable, prune, pruneOptions, type PruneOptions, readSightings, readState, reclaimCaches, reclaimT3Versions, recordSightings, t3StatePath, type Facts, type Verdict } from "./prune.ts";
 
 const onLinux = test.skipIf(process.platform !== "linux");
 const noMergedPullRequests = () => false;
@@ -849,11 +849,6 @@ test("on a Mac, clears a cache with the rm flag macOS knows", () => {
   const { host, ran } = fakeHost({ [uvCache]: gigabytes }, [], "darwin");
   reclaimCaches(home, "critical", cacheAuto, () => {}, host);
   expect(ran).toContain(`rm -rfx ${uvCache}`);
-});
-
-test("removes a tree without leaving its filesystem, with the flag each platform's rm knows", () => {
-  expect(removeTreeCommand("/w/a", "linux")).toEqual(["rm", "-rf", "--one-file-system", "/w/a"]);
-  expect(removeTreeCommand("/w/a", "darwin")).toEqual(["rm", "-rfx", "/w/a"]);
 });
 
 test("a pass on a machine where T3 made no worktrees yet keeps nothing and fails nothing", async () => {

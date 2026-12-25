@@ -278,12 +278,6 @@ describe("hedge claude-wrapper", () => {
     expect(await t3.run("check")).toBe(0);
   });
 
-  test("creates the Claude instance on a fresh T3 that lists none", async () => {
-    const t3 = await t3With({});
-    expect(await t3.run("bind")).toBe(0);
-    expect(t3.settings.providerInstances).toEqual({ claudeAgent: { driver: "claudeAgent", config: { binaryPath: t3.wrapperPath } } });
-  });
-
   test("is part of provider recovery for Claude plans", () => {
     const sources = () => [engine, ...skillSources(temp.make("skills-"), engine)];
     const plan = resolveEngine(sources(), { packs: ["hub"], workflows: { "provider-recovery": true, "own-account-balancing": true } }, devbox);

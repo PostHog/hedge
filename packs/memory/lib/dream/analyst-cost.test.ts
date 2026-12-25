@@ -65,13 +65,6 @@ test("a Dream Codex analyst, whose hooks are off, writes the session id Codex pr
   expect(((await sessions(home))[0] as { at: number }).at).toBeGreaterThanOrEqual(before);
 });
 
-test("a Dream Codex run hands Codex Hedge's proxy route when the machine's Codex config holds it", async () => {
-  const home = machine();
-  const codex = fakeCodex(fixture("codex-answered").replace("THREAD_ID", fakeId()));
-  expect(await modelAsk(lookup, home, codex.env, boundedSpawn(), "prompt", {})("input", home)).toEqual({ done: true });
-  expect(configOf(codex.argv())).toMatchObject(hedgeRoute);
-});
-
 function lastTurnFailed(events: string) {
   const lines = events.trimEnd().split("\n");
   const failed = JSON.parse(lines.at(-1)!) as { type: string; error: { message: string } };

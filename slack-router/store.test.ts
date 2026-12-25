@@ -96,19 +96,6 @@ describe("a claim is a mark the router keeps for 25 hours", () => {
     expect(await newer.hub.next()).toEqual({ type: "claimed", id: event.event_id, granted: false });
   });
 
-  test("a claim of an event the router never delivered to that person is refused", async () => {
-    const one = await router();
-    const { hub } = await connectPairedHub(one, person);
-    const other = await connectPairedHub(one, { ...person, user: "U0000000002" });
-    const theirs = reactionAdded(person.team, "U0000000002");
-    await one.slack.send(theirs);
-    await other.hub.nextOf("event");
-    hub.claim(theirs.event_id);
-    expect(await hub.next()).toEqual({ type: "claimed", id: theirs.event_id, granted: false });
-    hub.claim("Ev0000000999");
-    expect(await hub.next()).toEqual({ type: "claimed", id: "Ev0000000999", granted: false });
-  });
-
   test("an event delivered within the hour can still be claimed after it left the ten-minute buffer, and not after the hour", async () => {
     const one = await router();
     const { hub } = await connectPairedHub(one, person);

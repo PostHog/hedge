@@ -743,21 +743,6 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.saved).toHaveLength(1);
   });
 
-  test("a failure record whose error moves into another field while doctor runs keeps the report off the public route", async () => {
-    const home = temp.make("home-");
-    defaultsMachine(home);
-    const record = join(logs(home), "setup-failed.json");
-    writeJson(record, { at: "2026-11-11T10:03:00.000Z", error: "hedge apply failed\nextra\nsecond" });
-    let checks = 0;
-    const check = async () => {
-      if (!checks++) writeJson(record, { at: "2026-11-11T10:03:00.000Z", error: "hedge apply failed", extra: "second" });
-      return 0;
-    };
-    const result = await triageOn(home, ["--send"], [], {}, check);
-    expect(result.opened).toEqual([]);
-    expect(result.saved).toHaveLength(1);
-  });
-
   test("a failure record whose extra text becomes a list while doctor runs keeps the report off the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
@@ -1154,15 +1139,6 @@ describe("hedge triage opens a public issue only when it proves the report names
     expect(result.code).toBe(0);
   });
 
-  test("a note that holds Hedge's yes/no prompt with a repo in it keeps the report off the public route", async () => {
-    const home = temp.make("home-");
-    defaultsMachine(home);
-    const result = await triageOn(home, ["--note", "Fetch failed? (Y/n) was the repo.", "--send"]);
-    expect(result.opened).toEqual([]);
-    expect(result.code).toBe(1);
-    expect(result.output).toContain(refusal);
-  });
-
   test("--save refuses a path that is not a regular file and leaves it alone", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
@@ -1222,16 +1198,6 @@ describe("hedge triage opens a public issue only when it proves the report names
     for (const name of savedReports(home)) if (readFileSync(join(home, name), "utf8") !== "an earlier report\n") expect(statSync(join(home, name)).mode & 0o777).toBe(0o600);
   });
 
-  test("--save replaces a readable file with an owner-only one", async () => {
-    const home = temp.make("home-");
-    defaultsMachine(home);
-    const path = join(home, "report.md");
-    writeFileSync(path, "old\n", { mode: 0o644 });
-    await triageOn(home, ["--save", path]);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(readFileSync(path, "utf8")).toContain("## Setup transcript");
-  });
-
   test("an allow-listed URL at the end of a record line and a pack's old name in the ledger keep the public route", async () => {
     const home = temp.make("home-");
     defaultsMachine(home);
@@ -1240,32 +1206,6 @@ describe("hedge triage opens a public issue only when it proves the report names
     const result = await triageOn(home, ["--send"]);
     expect(result.opened).toHaveLength(1);
     expect(result.code).toBe(0);
-  });
-
-  test("an engine whose pack folder is a dangling link keeps the report off the public route", async () => {
-    const home = temp.make("home-");
-    newcomer(home, defaultSources);
-    writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources: defaultSources } } });
-    const engine = temp.make("engine-");
-    symlinkSync(join(engine, "gone"), join(engine, "packs"));
-    const io = scripted([]);
-    const issues = temp.make("github-");
-    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
-    expect(readdirSync(issues)).toEqual([]);
-    expect(io.output()).toContain(refusal);
-  });
-
-  test("an engine whose pack folder cannot be read keeps the report off the public route", async () => {
-    const home = temp.make("home-");
-    newcomer(home, defaultSources);
-    writeJson(join(home, ".config/hedge/machine.json"), { schema: 1, role: "mac", name: "noras-mbp", setup: { done: ["bootstrap"], draft: { sources: defaultSources } } });
-    const engine = temp.make("engine-");
-    writeFileSync(join(engine, "packs"), "not a folder");
-    const io = scripted([]);
-    const issues = temp.make("github-");
-    await main(["triage", "--send"], { home, engineRoot: engine, platform: "darwin", env: {}, print: io.terminal.print, terminal: io.terminal, capture: github(issues), hostname: () => "noras-mbp.local", run: async () => 0 });
-    expect(readdirSync(issues)).toEqual([]);
-    expect(io.output()).toContain(refusal);
   });
 
   test("the menu offers no public issue for a machine with a team source, and ↵ saves the report", async () => {

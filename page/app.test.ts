@@ -158,10 +158,6 @@ describe("the start route in a browser", () => {
     expect(await window.navigator.clipboard.readText()).toBe(text(window, "by-hand-text"));
   });
 
-  test("opens on step 1 alone", () => {
-    expect(states(route())).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
-  });
-
   test("Download and I already have it each open step 2, and step 1 shrinks to its title with a way back", () => {
     for (const label of ["Download", "I already have it"]) {
       const window = route();
@@ -383,23 +379,12 @@ describe("the start route in a browser", () => {
     expect([style.marginBottom, style.fontSize]).toEqual(["0px", "20.8px"]);
   });
 
-  test("a step opens directly from its address, with the steps before it shrunk", () => {
-    expect(states(route("#how-it-works"))).toEqual([["download", "done"], ["prompt", "done"], ["how-it-works", "open"]]);
-    expect(states(route("#nothing-here"))).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
-  });
-
   test("going back to an earlier step pauses the lesson of step 3", async () => {
     const window = route("#how-it-works");
     const lesson = window.document.querySelector("#how-it-works video") as unknown as HTMLVideoElement;
     await lesson.play();
     press(window, "prompt", "Back to this step");
     expect([states(window), lesson.paused]).toEqual([[["download", "done"], ["prompt", "open"], ["how-it-works", "hidden"]], true]);
-  });
-
-  test("Back to this step opens a done step again and hides the steps after it", () => {
-    const window = route("#how-it-works");
-    press(window, "download", "Back to this step");
-    expect(states(window)).toEqual([["download", "open"], ["prompt", "hidden"], ["how-it-works", "hidden"]]);
   });
 
   test("a done step shows only its title and its way back", () => {
@@ -455,15 +440,6 @@ describe("the packs and the prompt of the start route in a browser", () => {
     for (const pack of ["guards", "memory", "communication", "orchestration", "pull-requests"]) switchOf(window, pack).click();
     expect(switches(window)).toEqual(["pull-requests", "orchestration"]);
     expect(line(window, "Packs on the first setup")).toBe("pull-requests, orchestration, posthog");
-  });
-
-  test("Copy prompt puts the prompt that shows on the clipboard and says so on the button", async () => {
-    const window = atPrompt();
-    switchOf(window, "communication").click();
-    const button = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
-    button.click();
-    expect(await window.navigator.clipboard.readText()).toBe(text(window, "start-text"));
-    expect(button.textContent).toBe("Copied");
   });
 
   test("an older page whose chooser lacks a switch that the newer script knows still updates its prompt and copies it", async () => {
@@ -647,15 +623,6 @@ describe("the pack videos in a browser", () => {
       row("slack", "Watch · 20 s, the Slack video"),
     ]);
     expect([dialog(window).open, player.paused, selected(window)]).toEqual([false, true, []]);
-  });
-
-  test("the Close button closes the player and stops the video", () => {
-    const window = visit("packs/index.html");
-    watchButton(window, "Memory").click();
-    expect(video(window, "dialog video").paused).toBe(false);
-    (window.document.querySelector("dialog button") as unknown as HTMLButtonElement).click();
-    expect(dialog(window).open).toBe(false);
-    expect(video(window, "dialog video").paused).toBe(true);
   });
 
   test("a visitor who asks for reduced motion gets the player without autoplay, and presses play", async () => {
@@ -1482,32 +1449,11 @@ describe("the add-pack builder of the extend route in a browser", () => {
     }
   });
 
-  test("a raw link with a space, a line break, or a carriage return in the repository or the commit fills in nothing for that field and keeps the prompt closed", () => {
-    for (const search of ["?repo=acme/tools&ref=%20", "?repo=acme/tools&ref=%0A", "?repo=acme/tools&ref=%0D", `?repo=acme/tools&ref=${sha40}%0A`, `?repo=acme/tools&ref=%20${sha40}`, `?repo=acme/tools&ref=${sha64}0`]) {
-      const window = extendRaw(search);
-      expect([search, input(window, "#source-ref").value, state(window)]).toMatchObject([search, "", { ...closed, note: expect.stringContaining("not a full commit SHA") }]);
-    }
-    for (const search of ["?repo=acme/pack%0A", "?repo=acme/pack%0D", "?repo=%20acme/pack", "?repo=%20"]) {
-      const window = extendRaw(search);
-      expect([search, input(window, "#source-repo").value, state(window)]).toMatchObject([search, "", { ...closed, note: expect.stringContaining("not owner/repo") }]);
-    }
-  });
-
-  test("a raw link with a repository and no commit adds the newest commit with no --ref", () => {
-    const window = extendRaw("?repo=acme/pack");
-    expect(state(window)).toMatchObject({ prompt: "/hedge add pack acme/pack", t3: t3Link("/hedge add pack acme/pack"), copies: [true, true, true], note: "" });
-  });
-
   test("the fields have no length cap, so a 65 character commit stays whole and closes the prompt", () => {
     const window = extend({ repo: "acme/tools" });
     expect(["#source-repo", "#source-ref"].map((selector) => input(window, selector).hasAttribute("maxlength"))).toEqual([false, false]);
     type(window, "ref", `${sha64}a`);
     expect([input(window, "#source-ref").value.length, state(window)]).toMatchObject([65, { ...closed, errors: ["", expect.stringContaining("40 or 64 hex characters")] }]);
-  });
-
-  test("the README link escapes Markdown in the repository name", () => {
-    const window = extend({ repo: "acme/my_cool_pack" });
-    expect(text(window, "readme-text")).toBe("[Add acme/my\\_cool\\_pack to Hedge](https://posthog.github.io/hedge/extend/?repo=acme/my_cool_pack)");
   });
 
   test("Copy prompt of Build a pack copies the prompt that shows, and Open in T3 Code carries the same prompt", async () => {

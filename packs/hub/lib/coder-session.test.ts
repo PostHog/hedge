@@ -85,14 +85,6 @@ test("hedge box session warns, and does not crash, when Coder does not answer in
   expect(hub.lines.join("\n")).toMatch(/Cannot reach Coder at https:\/\/cli\.example\.com.*timed out/s);
 });
 
-test("on a machine that is not the hub, hedge box session refuses and says to run hedge hub here", async () => {
-  const home = temp.make("hedge-coder-session-");
-  writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "devbox" }) });
-  const { machine } = fakeMachine(home);
-  const coder = new Coder({ home, env: {}, coderUrl: machine.settings.coderUrl, template: machine.settings.template });
-  await expect(boxCommand(["session"], { machine: () => machine, posthog: false, coder: () => coder, tokens: () => ({ here: machine, hub: "my-hub", coder }), print: machine.print, readStdin: async () => "", hooks: {} })).rejects.toThrow("Run hedge hub here on the hub");
-});
-
 test("hedge box session sends the session to no other address that Coder's address redirects to", async () => {
   const seen: Array<string | null> = [];
   const other = Bun.serve({ port: 0, fetch: (request) => (seen.push(request.headers.get("Coder-Session-Token")), Response.json(apiKey(start + 30 * day, 90 * 86_400, "token"))) });

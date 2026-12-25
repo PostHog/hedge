@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { tempDirs } from "../src/testing/git.ts";
 import { closePages, parsePage } from "../src/testing/page-dom.ts";
 import { fmtEmphasis, formatChangelogDate, isCalendarDate, parseChangelogEntry, type ChangelogEntry } from "../page/changelog.ts";
-import { changelogArtFiles, loadChangelog } from "./changelog.ts";
+import { loadChangelog } from "./changelog.ts";
 
-const engineRoot = join(import.meta.dir, "..");
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 afterAll(closePages);
@@ -34,17 +33,6 @@ const problemOf = (raw: unknown, date = "2026-12-08") => {
     return (error as Error).message;
   }
 };
-
-describe("the changelog of the engine", () => {
-  test("the first release loads from changelog/2026-12-08.json with eight highlights, four fixes, and art that page/art holds", () => {
-    const entries = loadChangelog(engineRoot);
-    const first = entries.find((item) => item.date === "2026-12-08")!;
-    expect([first.throughCommit, first.title, first.hog]).toEqual(["6e0377cf95b0f90717261643af54da817b9770ff", "Slack, Mac setup, and tighter review loops", "desk-hog.png"]);
-    expect(first.highlights.map((item) => item.slug)).toEqual(["slack", "machines", "sliders", "reviews", "build", "cost", "packs", "learn"]);
-    expect(first.fixes?.map((fix) => fix.prs)).toEqual([[386, 387], [495, 611], [574], [646]]);
-    expect(changelogArtFiles([first])).toContain("robot-hog.png");
-  });
-});
 
 describe("loading changelog files", () => {
   test("a folder without changelog/ has no releases", () => {

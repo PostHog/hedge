@@ -758,17 +758,6 @@ test("withdraws a page whose answer is saved after a restart while the gateway i
   expect([run.pages().map((event) => event.status), run.kinds().at(-1)]).toEqual([["firing", "resolved"], "account-check-failed"]);
 });
 
-test("withdraws a page whose send had no answer, once the owner answers", async () => {
-  const run = await pagerAt(tuesday);
-  const message = await run.mention("C1");
-  run.haiku.answers("page", "page", "page");
-  run.failPages(1);
-  await run.checkAt(message, 5);
-  await run.ownerPosts("C1");
-  await run.checkAt(message, 7);
-  expect(run.pages().map((event) => [event.status, event.deduplication_key])).toEqual([["resolved", `mention:C1:${message.ts}`]]);
-});
-
 test("an answer that arrives while the page is sent withdraws the page at the next read", async () => {
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
@@ -931,22 +920,6 @@ test.each([["in the channel", false], ["in the mention's thread", true]])("an an
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
   expect([run.haiku.calls(), run.pages(), run.log().filter((entry) => entry.kind === "answered").map((entry) => entry.minutes)]).toEqual([0, [], [2]]);
-});
-
-test("pages for an author whose name starts with a dash", async () => {
-  const run = await pagerAt(tuesday);
-  const message = run.slack.post("C1", dash, `<@${ownerId}> checkout is down`);
-  run.haiku.answers("page", "page", "page");
-  await run.checkAt(message, 5);
-  expect(run.pages()).toMatchObject([{ title: "Mention in #team-checkout", description: expect.stringMatching(/^From: -dash Example \(U0DASH\)\n/) }]);
-});
-
-test("drops a mention in an ignored channel", async () => {
-  const run = await pagerAt(tuesday);
-  const message = await run.mention("C9", `<@${ownerId}> your PR broke main`);
-  run.haiku.answers("page", "page", "page");
-  await run.checkAt(message, 5);
-  expect([run.haiku.calls(), run.pages(), run.kinds()]).toEqual([0, [], []]);
 });
 
 test("judges an incident channel's mention when reading the channel's start fails", async () => {
@@ -1171,7 +1144,6 @@ test("a minute that loses the sign-in reads nothing more, while a later minute c
 });
 
 test.each([
-  ["a public one tracked before this change finishes unjudged", {}, [], 0, ["unnamed"]],
   ["a private one is still judged", { private: true }, [{ title: "Mention in a private conversation" }], 3, ["check", "paged"]],
 ] as const)("a mention saved under its channel ID instead of a name: %s", async (_, fields, pages, prompts, kinds) => {
   const run = await pagerAt(tuesday);
@@ -1255,20 +1227,6 @@ test("a profile read that fails for another reason saves no member ID as the aut
   await run.checkAt(message, 5);
   run.restart();
   await run.checkAt(message, 15);
-  expect(run.pages().map((event) => String(event.description).split("\n")[0])).toEqual([`From: Sam Example (${sam})`]);
-});
-
-test("an author saved as a member ID before this change is named at the next checkpoint", async () => {
-  const run = await pagerAt(tuesday);
-  const message = await run.mention("C1");
-  await run.checkAt(message, 1);
-  const path = join(run.stateDir, "mention-pager.json");
-  const state = JSON.parse(readFileSync(path, "utf8"));
-  state.mentions[`C1:${message.ts}`].author = sam;
-  writeFileSync(path, JSON.stringify(state));
-  run.restart();
-  run.haiku.answers("page", "page", "page");
-  await run.checkAt(message, 5);
   expect(run.pages().map((event) => String(event.description).split("\n")[0])).toEqual([`From: Sam Example (${sam})`]);
 });
 

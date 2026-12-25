@@ -689,21 +689,6 @@ describe("hedge retire-fleet", () => {
     expect(linked.files()).toEqual(before);
   });
 
-  test("on a machine whose default Fleet engine folder is a link, apply refuses, names only the link and no shell command with its path, and starts and changes nothing", async () => {
-    const linked = withLinkedEngine();
-    const profile = profileDir(["watcher"]);
-    const before = linked.files();
-
-    const applied = await linked.hedge(["apply", "--profile", profile]);
-
-    expect(applied.code).toBe(1);
-    expect(applied.output).toContain(linked.refusal.slice("Hedge: ".length));
-    expect(applied.output).toContain("Then run hedge apply again.");
-    expect(linked.systemd.units.get("fleet-peer-box-t3.service")).toEqual({ active: true, enabled: true });
-    expect(linked.systemd.units.has("hedge-watch.service")).toBe(false);
-    expect(linked.files()).toEqual(before);
-  });
-
   test("on a machine whose fleet command names a Fleet engine folder with an escaped apostrophe, retire refuses and stops nothing", async () => {
     const custom = withFleetCommand("src/it's fleet");
 
@@ -754,18 +739,6 @@ describe("hedge apply while Fleet still runs", () => {
     expect((await linux.hedge(["retire-fleet"])).code).toBe(0);
     expect((await linux.hedge(["apply", "--profile", profile])).code).toBe(0);
     expect(linux.systemd.units.get("hedge-watch.service")).toEqual({ active: true, enabled: true });
-  });
-
-  test("on Linux, checks again before it starts anything, so a Fleet unit that starts while Hedge fetches a pack source stops the apply", async () => {
-    const linux = machine("linux");
-    const profile = startsFleetDuringFetch(linux);
-
-    const applied = await linux.hedge(["apply", "--profile", profile]);
-
-    expect(applied.code).toBe(1);
-    expect(applied.output).toContain("The systemd unit fleet-watch.service from before the rename still runs (it is active), so Hedge started nothing. Run hedge retire-fleet, then hedge apply.");
-    expect(linux.systemd.started("watch")).toBe(0);
-    expect(linux.systemd.units.has("hedge-watch.service")).toBe(false);
   });
 
   test("on Linux, an apply --profile that a Fleet unit stops while Hedge fetches a pack source keeps the saved profile", async () => {

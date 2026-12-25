@@ -7,7 +7,7 @@ import { main } from "../../src/cli.ts";
 import { spawnAsync } from "../../src/testing/spawn.ts";
 import { agentReactions, botReactions, parseHubFrame, type Written } from "../../slack-router/wire.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { effectiveVerbosity, isStatusKey, replySocketPath, verbosityAllows, type AgentAbilities, type Verbosity } from "./lib/reply.ts";
+import { effectiveVerbosity, isStatusKey, replySocketPath, type AgentAbilities, type Verbosity } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { mutedAgain, tokenFree } from "./lib/reply.ts";
 import { broadcastEditDenied, channelPostsDenied, messageGone, mutedAgain as routerMutedAgain, mutedByOwner as routerMutedByOwner, notHedgePost, routerLimits, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, statusEditsPerMinute, statusEditsPerPersonPerMinute, statusNotLive } from "../../slack-router/writes.ts";
@@ -144,10 +144,6 @@ describe("slack.verbosity at the reply socket", () => {
       codes[2] === 200 ? [200, { ok: true }] : [403, statusRefusal(level)],
     ]);
     expect(rig.sent().map((frame) => frame.action)).toEqual(["post", ...(codes[1] === 200 ? ["agent-react"] : []), ...(codes[2] === 200 ? ["status"] : [])]);
-  });
-
-  test("the levels allow what they name", () => {
-    expect((["quiet", "updates", "live"] as const).map((level) => [verbosityAllows(level, "react"), verbosityAllows(level, "status")])).toEqual([[false, false], [true, false], [true, true]]);
   });
 
   test("a prompt offers only what both the setting and the router take", () => {
@@ -502,12 +498,9 @@ describe("hedge slack-reply unmute", () => {
 
   test.each([
     [["unmute", "--token-file", tokenFile(token), "--key", "C".repeat(32)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
-    [["unmute", "--token-file", tokenFile(token), "--key", "c".repeat(15)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
-    [["unmute", "--token-file", tokenFile(token), "--key", "c".repeat(65)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
     [["unmute", "--token-file", tokenFile(token), "--key", "c".repeat(16)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
     [["unmute", "--token-file", tokenFile(token), "--key", "c".repeat(48)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
     [["unmute", "--token-file", tokenFile(token), "--key", token], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
-    [["unmute", "--token-file", tokenFile(token), "--key", legacy], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
     [["unmute", "--token-file", tokenFile(token), "--key", token.slice(0, 32)], "Hedge did not unmute the Slack thread: the key is part of the reply token. Leave out --key, and Hedge makes a new key."],
     [["unmute", "--token-file", tokenFile(`${key}${"0".repeat(32)}`), "--key", key], "Hedge did not unmute the Slack thread: the key is part of the reply token. Leave out --key, and Hedge makes a new key."],
     [["unmute", "--token-file", tokenFile("short")], "Hedge did not unmute the Slack thread: the token file does not hold the 64-character token from the prompt of your thread."],

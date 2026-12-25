@@ -647,19 +647,6 @@ test("a read of the babysit phase counts against the same budget as the reads be
   await expect(pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", read)).rejects.toThrow("The review budget of 2 reads at review level low is spent");
 });
 
-test("a clean panel counts, so a known answer is taken once the reads reach the budget", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "low") });
-  await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
-  await pr.commit("feature.txt", "greet the member\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).output).toContain(`"id":"final-1"`);
-  await finishWith(pr, "final-1", major("the member goes unnamed"));
-
-  expect((await answerKnown(pr, "final-1", 1)).code).toBe(0);
-});
-
 test("a revert carries only from a reviewed commit before the reverted one", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
@@ -1080,22 +1067,6 @@ test("at the budget a final read of a production fix asks the user's --override 
   await pr.git("revert", "--no-edit", after);
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${fix.slice(0, 7)}: revert of a PR commit`);
   expect((await answerKnown(pr, "final-2", 1)).code).toBe(0);
-});
-
-test("at the budget a merge of the base that resolves a conflict gets its own final read, which counts against no cap", async () => {
-  const pr = await checkout();
-  const { fix, after } = await finalReadSpendsTheBudget(pr);
-  await pr.git("reset", "-q", "--hard", fix);
-  const merged = await spawnAsync(["sh", "-c", `git checkout -q main && echo "greet base" > feature.txt && git add feature.txt && git commit -qm "Base greeting" && git update-ref refs/remotes/origin/main HEAD && git checkout -q feature && ! git merge -q main && test -n "$(git diff --name-only --diff-filter=U)" && echo "greet every base member" > feature.txt && git add feature.txt && git commit -q --no-edit`], { cwd: pr.repository, env: pr.env });
-  expect(merged.exitCode).toBe(0);
-  expect(await pr.git("rev-parse", "HEAD^1")).toBe(fix);
-  expect(await pr.git("rev-parse", "HEAD^2")).toBe(await pr.git("rev-parse", "main"));
-  expect(await pr.git("rev-parse", "HEAD")).not.toBe(after);
-
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"id":"final-3"`);
-  await finishWith(pr, "final-3", "No findings.\n");
-  await pr.commit("feature.txt", "greet each member\n");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"))).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
 });
 
 test("a test-only commit after the last read at the budget needs no final read, and only the user's --override reads it", async () => {

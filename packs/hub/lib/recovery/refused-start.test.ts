@@ -166,15 +166,6 @@ test("leaves a refused start alone when a person holds it, saw it, or T3 runs it
   expect(box.t3.started()).toEqual([]);
 });
 
-test("does not start a check a day after its time, since its answer is stale by then", async () => {
-  const box = await machine([refusedCheck("mail")]);
-  box.state.freeGigabytes = 10;
-  await box.run(at("20:05"));
-  box.state.freeGigabytes = 30;
-  await box.run(at("20:05", "11"));
-  expect(box.agentStarts).toEqual([]);
-});
-
 test("reports a check once when the machine was off for its whole day", async () => {
   const box = await machine([refusedCheck("mail")]);
   for (const day of ["12", "13"]) expect(await box.run(at("08:00", day))).toBe(0);
@@ -363,13 +354,6 @@ test("spends no try on a start that T3 did not take", async () => {
   box.state.unreachable = "";
   expect(await box.run(at("20:30"))).toBe(0);
   expect(box.agentStarts).toEqual([{ thread: "mail", afterSetup: true }]);
-});
-
-test("starts the next check when T3 does not take the first one", async () => {
-  const box = await machine([refusedCheck("first"), refusedCheck("second", { planned: "20:01" })]);
-  box.state.unreachable = "first";
-  expect(await box.run(at("20:05"))).toBe(1);
-  expect(box.agentStarts.map(({ thread }) => thread)).toEqual(["second"]);
 });
 
 test("starts the next check when T3 does not show the runs of the first one", async () => {

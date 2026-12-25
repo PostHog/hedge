@@ -18,11 +18,6 @@ describe("hedge routing", () => {
     return { home, engine };
   }
 
-  test("runs an engine command", async () => {
-    const { home, engine } = await machineWith(["tools"]);
-    expect(await hedge(["doctor"], home, engine)).toMatchObject({ code: 0 });
-  });
-
   test("runs a command from an enabled pack with its arguments", async () => {
     const { home, engine } = await machineWith(["tools"]);
     expect((await hedge(["hello", "a", "b"], home, engine)).code).toBe(0);

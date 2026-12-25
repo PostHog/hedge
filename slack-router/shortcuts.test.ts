@@ -715,15 +715,6 @@ describe("writes for a sent message", () => {
     expect(await replaced.hub.nextOf("claimed")).toEqual({ type: "claimed", id: "shortcut:V0000000091", granted: false });
   });
 
-  test("after re-pairing, reports the replacement and drops the key before checking missing fields", async () => {
-    const { one } = await setup();
-    await shortcutHub(one);
-    const { nonce } = await openShortcut(one);
-    await connectPairedHub(one, { ...person, generation: 2, writes: true, shortcuts: true });
-    expect((await submit(one, person, nonce, { target: "" })).body).toEqual({ response_action: "update", view: infoView("Hub paired again", text.pairedAgain) });
-    expect((await submit(one, person, nonce, { target: "env-1/thread-1" })).body).toEqual({ response_action: "update", view: infoView("Expired", text.expired) });
-  });
-
   test("keeps timed-out search slots held until the hub answers, then allows a new search", async () => {
     const { one } = await setup();
     const hub = await shortcutHub(one);

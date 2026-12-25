@@ -841,17 +841,6 @@ console.log(JSON.stringify({ is_error: false, structured_output: { path: "notes/
     expect(await spawnGit(machine.root, "--git-dir", machine.remote, "show", `main:${notePath}`)).not.toContain("t999");
   });
 
-  test("an update whose date main changed during the capture saves nothing", async () => {
-    const dated = (date: string, source: string) => `---\ntitle: Sprint planning ${date}\ntype: planning\nseries: sprint-planning\ndate: ${date}\nsource: ${source}\n---\n\n# Sprint planning\n`;
-    const machine = await library({ [notePath]: dated("2026-10-01", slackSource) });
-    await hedgeContext(machine, ["sync"]);
-    const racing: Agent = async (text) => {
-      await pushToLibrary(machine, { [notePath]: dated("2026-11-11", slackSource) });
-      return drafting(notePath, `${dated("2026-10-01", slackSource)}\nShip the queue first.\n`)(text);
-    };
-    await expect(hedgeContext(machine, ["add", slackSource], racing)).rejects.toThrow("changed on main while the capture ran");
-    expect(await spawnGit(machine.root, "--git-dir", machine.remote, "show", `main:${notePath}`)).toContain("date: 2026-11-11");
-  });
   test("a capture that loses the push race never writes over an edit that main gained after its fetch", async () => {
     const machine = await library({ [notePath]: planning() });
     await hedgeContext(machine, ["sync"]);

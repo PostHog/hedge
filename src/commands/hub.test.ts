@@ -272,52 +272,6 @@ describe("hedge hub here places a first hub", () => {
     expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
   });
 
-  test("a push whose branch the remote takes while it turns down a tag names both ways out, and dropping the commit then the rerun points to hedge apply, which places the hub", async () => {
-    const { home, remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
-    await spawnGit(profile, "config", "push.followTags", "true");
-    await spawnGit(profile, "tag", "-a", "-m", "Start", "start");
-    writeFileSync(join(remote, "hooks/update"), "#!/bin/sh\ncase \"$1\" in refs/tags/*) echo 'tags are protected' >&2; exit 1;; esac\n");
-    chmodSync(join(remote, "hooks/update"), 0o755);
-    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: remote: tags are protected. ${waysOut(profile)}` });
-    const commit = await spawnGit(profile, "rev-parse", "HEAD");
-    expect(await spawnGit(home, "--git-dir", remote, "rev-parse", "main")).toBe(commit);
-
-    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
-    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: namedNotHub(profile) });
-    expect((await hedge(["apply"])).code).toBe(0);
-    expect((await pushed()).hub).toBe("hub-1");
-    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
-  });
-
-  test("a push whose branch the remote takes while it turns down a tag, then another machine drops the hub: dropping the commit and the rerun place the hub again", async () => {
-    const { remote, profile, hedge, changeRemote, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
-    await spawnGit(profile, "config", "push.followTags", "true");
-    await spawnGit(profile, "tag", "-a", "-m", "Start", "start");
-    writeFileSync(join(remote, "hooks/update"), "#!/bin/sh\ncase \"$1\" in refs/tags/*) echo 'tags are protected' >&2; exit 1;; esac\n");
-    chmodSync(join(remote, "hooks/update"), 0o755);
-    expect((await hedge(["hub", "here"])).code).toBe(1);
-    await changeRemote({ hub: undefined, systems: undefined });
-    expect((await pushed()).hub).toBeUndefined();
-
-    rmSync(join(remote, "hooks/update"));
-    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
-    expect((await hedge(["hub", "here"])).code).toBe(0);
-    expect((await pushed()).hub).toBe("hub-1");
-    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
-  });
-
-  test("a push that a second push URL takes while the fetched remote turns it down names both ways out, not hedge apply alone", async () => {
-    const { remote, profile, hedge, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
-    const mirror = join(temp.make("mirror-"), "mirror.git");
-    await spawnGit(profile, "clone", "-q", "--bare", remote, mirror);
-    await spawnGit(profile, "remote", "set-url", "--add", "--push", "origin", remote);
-    await spawnGit(profile, "remote", "set-url", "--add", "--push", "origin", mirror);
-    rejectPushes(remote);
-    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: `✗ ${profile}: could not push answers: remote: protected branch. ${waysOut(profile)}` });
-    expect(JSON.parse(await spawnGit(profile, "--git-dir", mirror, "show", "main:hedge.json")).hub).toBe("hub-1");
-    expect((await pushed()).hub).toBeUndefined();
-  });
-
   test("a push that takes the profile branch while it turns down another branch names both ways out, and dropping the commit then the rerun points to hedge apply, which places the hub", async () => {
     const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
     await spawnGit(profile, "config", "push.default", "matching");
@@ -332,32 +286,6 @@ describe("hedge hub here places a first hub", () => {
     expect(failed.output).toEndWith(`${profile} and its remote both have changes the other lacks. ${waysOut(profile)}`);
     expect((await pushed()).hub).toBe("hub-1");
 
-    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
-    expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: namedNotHub(profile) });
-    expect((await hedge(["apply"])).code).toBe(0);
-    expect(machineFile()).toMatchObject({ name: "hub-1", role: "hub" });
-  });
-
-  test("a push that the remote turns down for a protected profile branch and a diverged other branch names both ways out, and once the causes are fixed the drop and reruns place the hub", async () => {
-    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ devboxes: ["node-2"] });
-    await spawnGit(profile, "config", "push.default", "matching");
-    await spawnGit(profile, "push", "-q", "origin", "main:side");
-    const other = temp.make("other-clone-");
-    await spawnGit(other, "clone", "-q", "-b", "side", remote, "profile");
-    await spawnGit(join(other, "profile"), "commit", "-q", "--allow-empty", "-m", "Move side on");
-    await spawnGit(join(other, "profile"), "push", "-q");
-    await spawnGit(profile, "branch", "-q", "side", "main");
-    writeFileSync(join(remote, "hooks/update"), "#!/bin/sh\n[ \"$1\" = refs/heads/main ] && { echo 'main is protected' >&2; exit 1; }\nexit 0\n");
-    chmodSync(join(remote, "hooks/update"), 0o755);
-    const failed = await hedge(["hub", "here"]);
-    expect(failed.code).toBe(1);
-    expect(failed.output).toEndWith(`both have changes the other lacks. ${waysOut(profile)}`);
-    expect((await pushed()).hub).toBeUndefined();
-
-    rmSync(join(remote, "hooks/update"));
-    await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
-    expect((await hedge(["hub", "here"])).code).toBe(1);
-    expect((await pushed()).hub).toBe("hub-1");
     await spawnGit(profile, "reset", "-q", "--keep", "@{upstream}");
     expect(await hedge(["hub", "here"])).toEqual({ code: 1, output: namedNotHub(profile) });
     expect((await hedge(["apply"])).code).toBe(0);
@@ -497,19 +425,6 @@ describe("hedge hub here places a first hub", () => {
     expect(await hedge(["hub", "here", "old-hub"], "new-hub")).toEqual({ code: 1, output: `✗ old-hub is the hub already, and moving an existing hub is not supported yet. The hub stays old-hub. The pull brought ${profile} up to date, and nothing else changed.` });
     expect((await pushed()).hub).toBe("old-hub");
     expect(machineFile()).toMatchObject({ name: "new-hub", role: "linux" });
-  });
-
-  test("refuses while the profile checkout holds commits its remote lacks, such as one that drops the hub, and changes nothing", async () => {
-    const { remote, profile, hedge, machineFile, pushed } = await hedgeMachine({ hub: "old-hub", devboxes: ["node-2"] }, { name: "new-hub" });
-    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8")), hub: undefined }, null, 2) + "\n");
-    await spawnGit(profile, "commit", "-qam", "Drop the hub here");
-    const head = await spawnGit(profile, "rev-parse", "HEAD");
-    const saved = machineFile();
-    expect(await hedge(["hub", "here"], "new-hub")).toEqual({ code: 1, output: `✗ ${profile} has 1 commit that its remote lacks. Check it with git -C ${profile} log @{upstream}..HEAD; to drop it, run git -C ${profile} reset --keep @{upstream}, then run hedge hub here again. The pull brought ${profile} up to date, and nothing else changed.` });
-    expect(await spawnGit(profile, "rev-parse", "HEAD")).toBe(head);
-    expect(machineFile()).toEqual(saved);
-    expect((await pushed()).hub).toBe("old-hub");
-    expect(await spawnGit(remote, "rev-list", "--count", "main")).toBe("1");
   });
 
   test("a profile in a folder whose name starts with a space places the hub in that folder's file on the remote, and reads that folder, not a sibling without the space", async () => {

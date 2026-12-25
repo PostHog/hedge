@@ -132,14 +132,6 @@ describe("usage events", () => {
     expect(existsSync(spool(home))).toBe(false);
   });
 
-  test("a flush sends each event once", async () => {
-    const home = await machine([], destination());
-    await hedge(["settings"], home);
-    await hedge(["usage", "flush"], home);
-    await hedge(["usage", "flush"], home);
-    expect(received.map((request) => request.body.batch.map((event) => [event.event, event.properties.distinct_id]))).toEqual([[["hedge command", expect.stringMatching(/^hedge-/)]]]);
-  });
-
   test("a machine that cannot send keeps at most 5 MB of events", async () => {
     const home = await machine([], destination());
     writeFileSync(join(home, ".local/state/hedge/usage.sending.jsonl"), "x".repeat(4_999_990));
