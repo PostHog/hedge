@@ -6,6 +6,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `DEBUG` and `GH_DEBUG` no longer break Hedge's GitHub calls
+
+- Where Hedge reads gh's errors, it runs gh without `DEBUG` and `GH_DEBUG`.
+  Before, with one of them set in the shell, `hedge proof gate`, `hedge pr`,
+  `hedge frontier`, `hedge update` and the shared decision ledger could name a
+  line of gh's debug log as GitHub's error, and `hedge setup` could read that
+  log as part of an answer.
+- Commands you run yourself, also through `hedge heavy --`, keep both variables.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or

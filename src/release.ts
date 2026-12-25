@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promptlessGitEnv } from "./repo-env.ts";
+import { ghEnv, promptlessGitEnv } from "./repo-env.ts";
 import { engineRepo } from "./setup/defaults.ts";
 
 export type ReleaseChannel = "stable" | "nightly";
@@ -103,7 +103,7 @@ async function install(dir: string, work: string, asked: ReleaseChannel | undefi
 type Run = (cwd: string, args: string[]) => Promise<string>;
 
 const runner = (env: NodeJS.ProcessEnv): Run => async (cwd, args) => {
-  const child = Bun.spawn(args, { cwd, env: { ...env, GH_HOST: "github.com", GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 300_000 });
+  const child = Bun.spawn(args, { cwd, env: { ...ghEnv(env), GH_HOST: "github.com", GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 300_000 });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   if (code !== 0) throw new Error(`${args.slice(0, 3).join(" ")} failed. ${err.trim().slice(0, 1000)}`);
   return out;

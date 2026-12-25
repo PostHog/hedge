@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { debugSettings, logsWhenDebugging } from "../../../src/testing/debug-gh.ts";
 import { runFrontier } from "./frontier.ts";
 import { fakeGitHub, fixtureFetchers, hedgeMachine, issueNode, runHedge, runPackCommand, type GitHubFixture } from "./testing.ts";
 import type { IssueNode } from "./wayfinder.ts";
@@ -124,4 +125,12 @@ test("hedge frontier 12 asks for the tracker when the profile repo has no GitHub
   const result = await runHedge(["frontier", "12"], { HOME: home });
 
   expect(result).toEqual({ stdout: "", stderr: "hedge: Set orchestration.tracker to the owner/repo that holds your maps, or name the map as owner/repo#number.\n", code: 1 });
+});
+
+test.each(debugSettings)("hedge frontier names GitHub's error, not gh's debug log, when the shell sets %o", async (debug) => {
+  const home = await temporaryHome();
+  const bin = await fakeGitHub(home, { issues: [] });
+  logsWhenDebugging(join(bin, "gh"));
+  const result = await runPackCommand("frontier", ["acme/maps#1"], { HOME: home, PATH: `${bin}:${Bun.env.PATH}`, HEDGE_SETTINGS: "{}", ...debug });
+  expect(result).toEqual({ stdout: "", stderr: "hedge: gh api failed: no issue acme/maps#1\n", code: 1 });
 });

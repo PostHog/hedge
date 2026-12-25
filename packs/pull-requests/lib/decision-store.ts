@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile, appendFile } from "node:fs/promises
 import { join } from "node:path";
 import { spawnRunner } from "../../../src/adapters/run.ts";
 import { waitLock } from "../../../src/lock.ts";
+import { ghEnv } from "../../../src/repo-env.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { eventLines, localLedger, parseEvents, thisMachine, type Env, type Ledger, type LedgerEvent } from "./decision-ledger.ts";
 
@@ -30,7 +31,7 @@ const outsideRepo = (env: Env) => Object.fromEntries(Object.entries(env).filter(
 
 export async function run(command: string[], options: { env: Env; timeoutMs: number; input?: string; signal?: AbortSignal }): Promise<Run> {
   const deadline = AbortSignal.any([AbortSignal.timeout(options.timeoutMs), ...(options.signal ? [options.signal] : [])]);
-  const { code, stdout, stderr = "" } = await spawnRunner(command, { env: { ...outsideRepo(options.env), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, input: options.input, signal: deadline });
+  const { code, stdout, stderr = "" } = await spawnRunner(command, { env: { ...outsideRepo(ghEnv(options.env)), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, input: options.input, signal: deadline });
   return deadline.aborted ? { code: 124, stdout, stderr: `${command[0]} ${command[1] === "-C" ? command[3] : command[1]} did not finish within ${Math.round(options.timeoutMs / 1000)} s` } : { code, stdout, stderr };
 }
 

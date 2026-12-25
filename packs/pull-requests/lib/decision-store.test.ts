@@ -721,6 +721,12 @@ test("usage counts hedge decision migrate and sync as subcommands of hedge decis
   expect(pack.subcommands.decision).toEqual(expect.arrayContaining(["migrate", "sync"]));
 });
 
+test("git runs without DEBUG and GH_DEBUG, so gh as its credential helper does not log where the ledger reads git's error", async () => {
+  const ran = await run(["sh", "-c", 'printf %s "${DEBUG-}${GH_DEBUG-}" >&2'], { env: { PATH: Bun.env.PATH, DEBUG: "1", GH_DEBUG: "api" }, timeoutMs: 5_000 });
+
+  expect(ran).toEqual({ code: 0, stdout: "", stderr: "" });
+});
+
 test("a git call whose child keeps a pipe open ends with its process group at the deadline, without waiting for the pipe", async () => {
   const folder = fixture("hedge-decision-run-");
   const ready = join(folder, "ready");

@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { debugSettings, logsWhenDebugging } from "../../../src/testing/debug-gh.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { prCommand } from "./pr.ts";
 
@@ -82,7 +83,7 @@ cat "${replies}/$reply.json"
   };
   const packArgs = () => (existsSync(join(root, "pack-args.json")) ? JSON.parse(readFileSync(join(root, "pack-args.json"), "utf8")) : undefined);
   const path = `${bin}:${process.env.PATH}`;
-  return { home, env, path, reply, run, call, refusal, calls, reviewBot, botArgs, packCommands, packArgs };
+  return { home, bin, env, path, reply, run, call, refusal, calls, reviewBot, botArgs, packCommands, packArgs };
 }
 
 const user = (login: string) => ({ __typename: "User", login });
@@ -275,6 +276,13 @@ test("a failing gh call surfaces its error", () => {
   const result = box.run("blockers", "--repo", "acme/widgets", "--pr", "12");
   expect(result.code).toBe(1);
   expect(result.err).toBe("hedge pr: gh pr failed: no pr reply");
+});
+
+test.each(debugSettings)("a failing gh call surfaces only its error when the shell sets %o", (debug) => {
+  const box = sandbox();
+  logsWhenDebugging(join(box.bin, "gh"));
+  Object.assign(box.env, debug);
+  expect(box.run("blockers", "--repo", "acme/widgets", "--pr", "12").err).toBe("hedge pr: gh pr failed: no pr reply");
 });
 
 const pr = (head: string, fields: Record<string, unknown> = {}) => ({ headRefOid: head, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED", statusCheckRollup: [], ...fields });

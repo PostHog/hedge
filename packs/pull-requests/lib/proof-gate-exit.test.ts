@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
+import { debugSettings, logsWhenDebugging } from "../../../src/testing/debug-gh.ts";
 import { ledgerRoot } from "./proof-store.ts";
 import { checkout, cleanFixtures, graded, hubAt, reviewHead, verdict } from "./proof-testing.ts";
 
@@ -374,4 +375,14 @@ test("--wait ends on CI that turns red and fails the gate on it", async () => {
   const gate = await pr.hedge("gate", "--wait", "10");
   expect(gate.code).toBe(1);
   expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): ci: red, failing: test. Fix it");
+});
+
+test.each(debugSettings)("the gate names GitHub's error, not gh's debug log, when the shell sets %o", async (debug) => {
+  const { pr } = await reviewed();
+  logsWhenDebugging(join(dirname(pr.repository), "bin/gh"));
+  Object.assign(pr.env, debug);
+  pr.pullRequestState({ unreadable: "gh: Bad credentials (HTTP 401)" });
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toBe("gate: fail (exit 1): head: cannot read the PR head on GitHub (gh api repos/example/product/pulls/42 failed (gh: Bad credentials (HTTP 401)))");
 });
