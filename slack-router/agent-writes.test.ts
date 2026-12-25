@@ -380,6 +380,23 @@ describe("a sticky status", () => {
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(4);
   });
 
+  test("one person takes at most their share of the router's status edits a minute, so another person's edit still goes through", async () => {
+    const { one, hub, database } = await setup({ statusLimits: { updatesPerMinute: 4, updatesPerPersonPerMinute: 2 } });
+    const { hub: otherHub } = await connectPairedHub(one, { ...other, writes: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    const id = await marked(one, hub);
+    const otherId = await marked(one, otherHub, reactionAdded(other.team, other.user));
+    for (const n of [1, 2, 3]) expect(await write(hub, id, status("start", n))).toEqual({ ok: true });
+    expect(await write(otherHub, otherId, status("start"))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    expect(await write(hub, id, status("edit", 1))).toEqual({ ok: true });
+    expect(await write(hub, id, status("edit", 2))).toEqual({ ok: true });
+    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 2 status edits per minute per person" });
+    expect(await write(otherHub, otherId, status("edit"))).toEqual({ ok: true });
+    one.clock.advance(60_000);
+    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: true });
+  });
+
   test("with the default limits, one person's 13th status edit in a minute is refused, while another person's edit goes through", async () => {
     const { one, hub, database } = await setup();
     const { hub: otherHub } = await connectPairedHub(one, { ...other, writes: true });

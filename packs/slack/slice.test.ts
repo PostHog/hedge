@@ -202,12 +202,25 @@ test("hedge slack-trigger pair reads slack.router whether Start a thread from Sl
   }
 });
 
+test("hedge slack-trigger check refuses slack.emoji set to eyes, which Hedge puts on a message when it starts a thread there", async () => {
+  const { profile, hedge } = await hub({ "slack.emoji": "eyes" });
+  await hedge("apply", "--profile", profile);
+  expect((await hedge("slack-trigger", "check")).lines.some((line) => line.includes("slack.emoji is eyes"))).toBe(true);
+});
+
 test("hedge slack-trigger check with an extra argument prints its usage, also while Start a thread from Slack is off", async () => {
   const { profile, hedge } = await hub();
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: ["slack"], plan: "claude", settings: { "slack.userId": person.user, "base.startFloorGigabytes": 0 }, workflows: { "slack-thread": false } }));
   await hedge("apply", "--profile", profile);
 
   expect((await hedge("slack-trigger", "check", "extra")).code).toBe(2);
+});
+
+test("hedge slack-trigger names the Slack pack when the pack is off", async () => {
+  const { profile, hedge } = await hub();
+  writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "example/engine", ref: "main", channel: "track" }, sources: [], packs: [], plan: "claude", settings: {}, workflows: {} }));
+  await hedge("apply", "--profile", profile);
+  expect(await hedge("slack-trigger", "check")).toEqual({ code: 2, lines: ["hedge slack-trigger comes from the Slack pack, which is off. Turn it on with hedge packs."] });
 });
 
 test("the pairing check fails for a pairing with another router than slack.router names", async () => {

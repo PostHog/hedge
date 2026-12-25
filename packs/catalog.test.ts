@@ -40,6 +40,12 @@ describe("the catalog", () => {
     expect(pendingUpgrade({ packs: firstBase, catalog: 2 })).toBeUndefined();
   });
 
+  test("the Starter and Everyday presets turn on Guards with the rest of their parts", () => {
+    expect(packCatalog.presets.starter!.parts).toEqual(["pull-requests", "guards"]);
+    expect(packCatalog.presets.everyday!.parts).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards"]);
+    expect(packCatalog.presets.everything!.parts).toContain("guards");
+  });
+
   test("every pack says what it adds to a day and what it costs", () => {
     for (const manifest of manifests) {
       expect({ pack: manifest.name, day: typeof manifest.day, cost: typeof manifest.cost }).toEqual({ pack: manifest.name, day: "string", cost: "string" });

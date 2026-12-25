@@ -78,6 +78,16 @@ describe("hedge on the PATH", () => {
     expect(result.output).not.toContain("fleet");
   });
 
+  test("leaves a new path that is already there as it is", () => {
+    const box = sandbox("Linux");
+    mkdirSync(join(box.home, ".local/share/fleet-mcphub"), { recursive: true });
+    writeFileSync(join(box.home, ".local/share/fleet-mcphub/old.txt"), "old\n");
+    mkdirSync(join(box.home, ".local/share/hedge-mcphub"), { recursive: true });
+    expect(getSh(box, ["--ref", "v0.1.0", "--install-only"]).code).toBe(0);
+    expect(existsSync(join(box.home, ".local/share/hedge-mcphub/old.txt"))).toBe(false);
+    expect(readFileSync(join(box.home, ".local/share/fleet-mcphub/old.txt"), "utf8")).toBe("old\n");
+  });
+
   test("installs a pinned engine from before the rename, whose launcher is fleet, and both the hedge and the fleet command run it", () => {
     const box = sandbox("Linux");
     mkdirSync(join(box.home, ".local/bin"), { recursive: true });

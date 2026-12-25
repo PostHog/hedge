@@ -900,6 +900,16 @@ test("the token drop-in never writes through a planted symlink, and refuses a sy
   expect(readFileSync(join(elsewhere, "target"), "utf8")).toBe("untouched\n");
   expect(statSync(join(dir, "claude-token.conf")).mode & 0o777).toBe(0o600);
   expect(readdirSync(dir).filter((name) => name !== "claude-token.conf.new")).toEqual(["claude-token.conf"]);
+
+  const linkedHome = temp.make("hedge-box-");
+  const target = temp.make("hedge-elsewhere-");
+  writeHome(linkedHome, { ".config/hedge/box-claude-token": "sk-test-token\n" });
+  mkdirSync(join(linkedHome, ".config/systemd/user"), { recursive: true });
+  symlinkSync(target, join(linkedHome, ".config/systemd/user/t3code.service.d"));
+  const refused = runOnBox(setUpScript("claim"), linkedHome, bin);
+  expect(refused.exitCode).not.toBe(0);
+  expect(refused.stderr.toString()).toContain("symlink");
+  expect(readdirSync(target)).toEqual([]);
 });
 
 function runOnBox(script: string, home: string, bin: string) {
@@ -1077,6 +1087,27 @@ test("round 4, finding 2: a spawn whose peer calls outlast the old 30-minute hol
   expect(registryOf(home).boxes["box-a"]).toEqual({ id: "ws-box-a", claim: expect.any(String) });
   expect(fake.calls.some((call) => call.box === "box-a" && call.command.includes(`${claim} lane by my-hub`))).toBe(true);
   expect(fake.done).toEqual(["start box-a", "create box-other-lane from devbox-1 with 120 GB"]);
+});
+
+test("round 4, finding 3: setup writes credentials only while it holds the box, however long hedge apply takes", async () => {
+  const home = hubHome();
+  writeHome(home, { ".config/hedge/box-claude-token": "sk-secret-token\n" });
+  const { machine } = onHub(home);
+  let checks = 0;
+  let during: unknown;
+  const fake = spawnCoder(0);
+  const ssh = fake.coder.ssh;
+  fake.coder.ssh = async (name, command, stdin, timeoutMs) => {
+    if (command === machineFileCheck && checks++ === 0) {
+      await machine.sleep(40 * 60_000);
+      during = await release(fake.coder, machine, "box-lane", { ...noWait, force: true }).catch((error) => error);
+    }
+    return ssh(name, command, stdin, timeoutMs);
+  };
+  expect(await spawn(fake.coder, machine, "lane")).toBe(0);
+  expect(during).toBeInstanceOf(LockBusy);
+  expect(fake.calls.some((call) => call.stdin === "sk-secret-token\n")).toBe(true);
+  expect(registryOf(home).boxes["box-lane"]?.id).toBe("ws-box-lane");
 });
 
 test("round 4, finding 3: setup writes no credentials and no claim to a workspace that was recreated under the box's name while it waited", async () => {

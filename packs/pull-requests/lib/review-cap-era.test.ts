@@ -81,6 +81,14 @@ test("an old PR past the cap gets its level's budget once, fresh, counting only 
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain(spent(2, "low"));
 });
 
+test("a new PR is capped as before: every read it reserves counts", async () => {
+  const { pr, reviewer } = await lowPullRequest("auto");
+  const base = await finalRead(pr, reviewer, await panel(pr), 1, clean);
+  expect(await budgetOf(pr)).toMatchObject({ cap: 2, spent: 2 });
+  await pr.commit("feature.ts", "greet 2\n");
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain(spent(2, "low"));
+});
+
 test("after the fresh budget, a read with its cap mark removed or forged still counts, so no edit of the marks frees a read again", async () => {
   const { pr, reviewer, base: old } = await olderEnginePastCap();
   const base = await finalRead(pr, reviewer, old, 3, clean);

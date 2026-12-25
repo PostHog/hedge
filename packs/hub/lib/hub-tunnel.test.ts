@@ -165,6 +165,11 @@ test("remove keeps a linked LaunchAgents folder and an agent Hedge did not write
 test("the agent carries its ownership mark as a comment right after the XML declaration, and a plist that only quotes the label elsewhere is not Hedge's", async () => {
   const plist = agentPlist(coderProgram("/opt/bin/coder", "my-hub", [3317, 60002]), "/log");
   expect(plist.split("\n").slice(0, 2)).toEqual([`<?xml version="1.0" encoding="UTF-8"?>`, "<!-- Managed by Hedge hub tunnel. -->"]);
+  const home = temp.make("hedge-mac-");
+  mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+  const quoting = plist.replace("<!-- Managed by Hedge hub tunnel. -->\n", "").replace("</dict>", "  <key>Comment</key>\n  <string><!-- Managed by Hedge hub tunnel. --></string>\n</dict>");
+  writeFileSync(agent(home), quoting);
+  await expect(hubTunnel("install", mac({ home }).deps)).rejects.toThrow("Keep unmanaged hub tunnel file");
 });
 
 test("the doctor fails when the owned agent differs from what install writes now, such as an old hub name or relay port", async () => {

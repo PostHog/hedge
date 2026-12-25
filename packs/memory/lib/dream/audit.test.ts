@@ -7,7 +7,7 @@ import { AnalystFailure, modelAsk, type Spawn } from "./analyze.ts";
 import { checkerPrompt, checkerSchema, type Verdict } from "./audit.ts";
 import { dreamCommand } from "./command.ts";
 import type { Digest } from "./digest.ts";
-import { note, quietIo, realGit } from "./testing.ts";
+import { dreamNow, note, quietIo, realGit } from "./testing.ts";
 
 const temp = tempDirs();
 afterAll(() => temp.cleanup());
@@ -276,6 +276,18 @@ test("prepare still prints the run and adds the worktree from the last fetched m
   expect(said).toContain(`Hedge dream: audit failed: cannot fetch the memory repo in ${join(home, ".agents/memory")}`);
 });
 
+test("a limited audit moves through the backlog: the next audit checks only the notes the limit left", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const first = checker();
+  expect(await dreamCommand(["audit", "--limit", "2"], quietIo(home, { git: realGit, checker: () => first.check }).io)).toBe(0);
+  const second = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => second.check, now: () => dreamNow + 3 * 86_400_000 }).io)).toBe(0);
+
+  expect(first.asked.map((input) => /^Memory: (.+)$/m.exec(input)![1])).toEqual(["projects/app/rule.md"]);
+  expect(second.asked.map((input) => /^Memory: (.+)$/m.exec(input)![1])).toEqual(["tech/trap.md"]);
+});
+
 test("the first audit of a memory repo younger than a day checks every note since its first commit", async () => {
   const { home, run } = await hubWithSyncedNotes("2026-11-04T11:00:00Z");
   const { asked, check } = checker();
@@ -524,6 +536,22 @@ test("a note whose check failed waits behind the notes that did not fail", async
   expect(await dreamCommand(["audit", "--limit", "1"], quietIo(home, { git: realGit, checker: () => again.check }).io)).toBe(0);
 
   expect(named(again.asked)).toEqual(["tech/trap.md"]);
+});
+
+test("the first audit after the upgrade reads the old audit.json, checks its range once, and then moves on", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const writer = join(home, "writer");
+  const first = git(writer, "rev-list", "--max-parents=0", "HEAD");
+  const blob = git(writer, "rev-parse", "HEAD:memory/tech/trap.md");
+  writeHome(home, { ".local/state/hedge/dream/audit.json": JSON.stringify({ audited: first, checked: { "tech/trap.md": blob } }) });
+  const once = checker();
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => once.check }).io)).toBe(0);
+  const twice = checker();
+
+  expect(await dreamCommand(["audit"], quietIo(home, { git: realGit, checker: () => twice.check }).io)).toBe(0);
+
+  expect(named(once.asked).sort()).toEqual(["projects/app/rule.md", "tech/trap.md"]);
+  expect(twice.asked).toEqual([]);
 });
 
 test("a note that its last session deleted is not checked, even when the dream restored it", async () => {

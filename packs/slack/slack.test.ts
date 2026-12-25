@@ -8,6 +8,7 @@ import { t3CliRunner, t3Threads, UnansweredLaunch, type ShellThread } from "../.
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { Threads } from "../../src/sdk/index.ts";
 import { secretStore } from "../../src/runner/context.ts";
+import { restoreSlackStarts } from "./lib/trigger.ts";
 import { recordedSlackStart } from "../base/lib/slack-started.ts";
 import { startedFromSlack } from "../pull-requests/lib/mode.ts";
 import { mentionIn, reactionAdded } from "../../slack-router/fake-slack.ts";
@@ -19,7 +20,7 @@ import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-ro
 import { toBase64Url } from "../../slack-router/wire.ts";
 import { EventEmitter } from "node:events";
 import { launchHere, launchOnBox, launchOnNodes, spawnRunner, type Run } from "./lib/launch.ts";
-import { markOf } from "./lib/marker.ts";
+import { clockSkewMs, markOf } from "./lib/marker.ts";
 import { markSource } from "./lib/shared.ts";
 import { renewalWatch } from "./lib/shared-link.ts";
 import { SlackRefusal, wait, type SlackApi } from "./lib/slack.ts";
@@ -349,6 +350,26 @@ describe("hedge slack-trigger run", () => {
   const boxLaunches = (hedge: ReturnType<typeof processes>) => hedge.calls.filter((call) => call.argv.slice(1).join(" ") === "box run box-7 -- hedge slack-trigger launch").map((call) => JSON.parse(call.input!).prompt as string);
   const ownMark = (ts: string, emoji = "t3code") => ({ user: person.user, ts, text: `message ${ts}`, reactions: [{ name: emoji, users: [person.user] }] });
 
+  test("after the upgrade, a mark the old Slack app already started or saved comes back from the router and does nothing, while a mark on an untouched message starts a thread", async () => {
+    const hedge = boxRun();
+    const handler = "/opt/context/slack-capture.ts";
+    const hub = await pairedHub([ownMark("300.1"), ownMark("400.1", "brain"), ownMark("500.1")], () => ({ run: hedge.run }));
+    hub.deps.env = { ...hub.env({ "hub.boxTemplate": "devbox" }), HEDGE_HANDLERS: JSON.stringify({ "slack-capture": handler }) };
+    const path = statePath(hub.home);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ handled: { "C1:300.1": Date.now() - 60_000 }, pending: {}, followed: { "C1:400.1": { channel: "C1", threadTs: "400.1", latestTs: "400.1", failures: 0, shared: [] } } }));
+    const end = await hub.start();
+    await hub.mark("300.1");
+    await hub.mark("400.1", "brain");
+    await hub.mark("500.1");
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
+    await end();
+
+    expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
+    expect(hedge.calls.some((call) => call.argv.includes(handler))).toBe(false);
+    expect(hub.router.slackApi.botCalls.filter((call) => ["300.1", "400.1"].includes(String(call.args.timestamp)))).toEqual([]);
+  });
+
   test("a mark that comes on the old connection right after this hub was paired again is left to the new connection, which starts it once", async () => {
     const hedge = boxRun();
     const hub = await pairedHub([ownMark("600.1")], () => ({ run: hedge.run }));
@@ -556,6 +577,127 @@ describe("hedge slack-trigger run", () => {
 
     expect(printed.filter((line) => line.includes("old per-user Slack app"))).toEqual(["Your old per-user Slack app secret is no longer used. Uninstall your T3Code - Nora Example app in Slack to revoke its token, then delete ~/.config/hedge/secrets/slack/app."]);
     expect(printed.join("\n")).not.toContain("old-app-secret-content");
+  });
+
+  test("drops the starts and saved threads an engine with the old Slack app left, says so once, warns about a start whose answer was lost, and keeps what the shared Slack app saved", async () => {
+    const home = temp.make("home-");
+    const path = statePath(home);
+    const { afterLostAnswer } = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/main-box-launch-lost.json"), "utf8"));
+    const { followed: ownFollows } = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/own-app-capture-state-on-main.json"), "utf8"));
+    const unowned = { channel: "C1", threadTs: "650.1", latestTs: "650.1", failures: 0, markedBy: ownerId, startedAt: 1, source: "https://example.slack.com/archives/C1/p6501" };
+    const routed = { channel: "C1", threadTs: "700.1", latestTs: "700.1", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", startedAt: 1, source: "https://example.slack.com/archives/C1/p7001", capturedHash: "a".repeat(64) };
+    mkdirSync(dirname(path), { recursive: true });
+    const neverRan = { trigger: { kind: "message", channel: "C1", ts: "5.5" }, since: 1700000000000 };
+    const refused = { trigger: { kind: "message", channel: "C1", ts: "6.6" }, since: 1700000000000, commandId: "c6", refused: true };
+    const leaky = { trigger: { kind: "message", channel: "C1", ts: "7.7" }, since: 1700000000000 };
+    const doneAt = Date.now() - 60_000;
+    writeFileSync(path, JSON.stringify({ ...afterLostAnswer, handled: { "C1:2.2": doneAt }, pending: { ...afterLostAnswer.pending, "C1:5.5": neverRan, "C1:6.6": refused, "leaky-secret-value": leaky }, followed: { ...ownFollows, "C1:650.1": unowned, "C1:700.1": routed } }));
+
+    const first = await runUnpaired(home);
+    const again = await runUnpaired(home);
+
+    const oldApp = (lines: string[]) => lines.filter((line) => line.includes("old Slack app"));
+    expect(oldApp(first)).toEqual([
+      "stopped following 2 saved threads that your old Slack app saved, since only the shared Slack app updates saved threads now: wait 5 minutes after this upgrade, or up to 10 when this hub's clock runs ahead of Slack's, then react with your capture emoji on each again to follow them: C1:600.1, C1:650.1",
+      "dropped 3 starts that your old Slack app queued, since only the shared Slack app starts threads now: mark each again to start them: C1:5.5, C1:6.6, (invalid message key)",
+      "C1:1.1: your old Slack app may have started a T3 thread for this mark on box-8, but it lost T3's answer. Check T3 for that thread before you mark the message again. Before you do, wait 5 minutes after this upgrade, or up to 10 when this hub's clock runs ahead of Slack's",
+    ]);
+    expect(oldApp(again)).toEqual([]);
+    expect(first.join("\n")).not.toContain("leaky-secret-value");
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    expect([Object.keys(state.pending), Object.keys(state.followed), state.handled]).toEqual([[], ["C1:700.1"], { "C1:2.2:message": doneAt, "C1:2.2:reaction": doneAt }]);
+    expect(Object.keys(state.upgraded).sort()).toEqual(["C1:1.1:message", "C1:1.1:reaction", "C1:600.1:capture", "C1:650.1:capture"]);
+    expect(lstatSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  for (const fixture of ["atCall", "afterLostAnswer"] as const) {
+    test(`a mark the old Slack app lost T3's answer for (${fixture}) comes back from the router after the upgrade and starts no second thread`, async () => {
+      const hedge = boxRun();
+      const hub = await pairedHub([ownMark("1.1"), ownMark("500.1")], () => ({ run: hedge.run }));
+      hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
+      writeLegacy(hub.home, fixture);
+      const end = await hub.start();
+      await hub.mark("1.1");
+      await hub.mark("500.1");
+      await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
+      await end();
+
+      expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
+      expect(hub.deps.printed.filter((line) => line.includes("C1:1.1: your old Slack app may have started a T3 thread"))).toHaveLength(1);
+    });
+  }
+
+  test("a mark the old Slack app lost T3's answer for, saved next to a plain reply token from an earlier Hedge, starts no second thread", async () => {
+    const hedge = boxRun();
+    const hub = await pairedHub([ownMark("1.1"), ownMark("500.1")], () => ({ run: hedge.run }));
+    hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
+    const plain = "b".repeat(64);
+    writeLegacy(hub.home, "afterLostAnswer", { replyTokens: { [plain]: { eventId: "Ev0", team: "T0TEAM", user: ownerId, expiresAt: Date.now() + 3_600_000 } } });
+    const end = await hub.start();
+    await hub.mark("1.1");
+    await hub.mark("500.1");
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
+    await end();
+
+    expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
+    expect(hub.deps.printed.filter((line) => line.includes("C1:1.1: your old Slack app may have started a T3 thread"))).toHaveLength(1);
+    expect(readFileSync(statePath(hub.home), "utf8")).not.toContain(plain);
+  });
+
+  const writeLegacy = (home: string, fixture: "atCall" | "afterLostAnswer", extra: object = {}) => {
+    const path = statePath(home);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(join(import.meta.dir, "fixtures/main-box-launch-lost.json"), "utf8"))[fixture], ...extra }));
+  };
+
+  for (const slowMs of [1_000, 299_000]) {
+    test(`with the hub's clock ${slowMs / 1000} s slow, a mark made before the upgrade comes back and starts nothing, and a mark made after the cooldown starts a thread`, async () => {
+      const hedge = boxRun();
+      const hub = await pairedHub([ownMark("1.1"), ownMark("500.1")], () => ({ run: hedge.run }));
+      hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
+      let ahead = -slowMs;
+      hub.deps.now = () => hub.router.clock.now() + ahead;
+      writeLegacy(hub.home, "afterLostAnswer");
+      const upgradedAt = hub.router.clock.now();
+      const end = await hub.start();
+      await hub.markAt("1.1", upgradedAt - 500);
+      await hub.markAt("500.1", upgradedAt - 400);
+      await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
+      const replayedLaunches = boxLaunches(hedge).length;
+      ahead = clockSkewMs + 1_000;
+      await hub.markAt("1.1", upgradedAt + clockSkewMs + 500);
+      await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:1.1:message: started thread-on-box on box-7")));
+      await end();
+
+      expect(replayedLaunches).toBe(1);
+      expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1"), expect.stringContaining("message 1.1")]);
+      expect(JSON.parse(readFileSync(statePath(hub.home), "utf8")).upgraded).toEqual({ "C1:1.1:message": upgradedAt - slowMs + clockSkewMs, "C1:1.1:reaction": upgradedAt - slowMs + clockSkewMs });
+    });
+  }
+
+  test("a fresh capture on one reply leaves the upgrade's note on the thread, so the old app's capture on a sibling reply still starts nothing", async () => {
+    const hedge = boxRun();
+    const handler = "/opt/context/slack-capture.ts";
+    const hub = await pairedHub([ownMark("400.1"), ownMark("400.2", "brain"), ownMark("400.3", "brain"), ownMark("500.1")], () => ({ run: hedge.run }));
+    hub.deps.env = { ...hub.env({ "hub.boxTemplate": "devbox" }), HEDGE_HANDLERS: JSON.stringify({ "slack-capture": handler }) };
+    let ahead = 0;
+    hub.deps.now = () => hub.router.clock.now() + ahead;
+    const path = statePath(hub.home);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:400.1": { channel: "C1", threadTs: "400.1", latestTs: "400.1", failures: 0, shared: [] } } }));
+    const upgradedAt = hub.router.clock.now();
+    const end = await hub.start();
+    ahead = clockSkewMs + 1_000;
+    await hub.markAt("400.2", upgradedAt + clockSkewMs + 500, "brain");
+    await hub.markAt("400.3", upgradedAt - 500, "brain");
+    await hub.markAt("500.1", upgradedAt + clockSkewMs + 600);
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
+    await end();
+
+    const captures = (ts: string) => hub.deps.printed.map(withoutTime).filter((line) => line.startsWith(`C1:${ts}:capture:`));
+    const ran = (ts: string) => captures(ts).filter((line) => line.startsWith(`C1:${ts}:capture: capture failed:`));
+    expect([ran("400.2").length, captures("400.3")]).toEqual([1, []]);
+    expect(JSON.parse(readFileSync(path, "utf8")).upgraded).toEqual({ "C1:400.1:capture": upgradedAt + clockSkewMs });
   });
 
   for (const held of ["auth.test answer", "429 wait"] as const) {
@@ -1007,6 +1149,31 @@ describe("a launch that fails", () => {
     expect(asked.map(({ recorded }) => recorded)).toEqual([true, true]);
     expect(asked[1]!.threadId).toBe(asked[0]!.threadId!);
     expect(started).toEqual({ threadId: asked[0]!.threadId!, url: undefined, where: "this machine" });
+  });
+
+  test("restores local Slack starts saved by an older trigger", async () => {
+    const home = temp.make("home-");
+    const state = join(home, "trigger.json");
+    const target = { threadId: "existing", title: "Existing", where: "this machine", updatedAt: 1, statusKey: "a".repeat(32) };
+    await Bun.write(state, JSON.stringify({ threads: { previous: target } }));
+    chmodSync(state, 0o600);
+    await restoreSlackStarts(state, home);
+    expect(await startedFromSlack(home, "existing", down)).toBe(true);
+  });
+
+  test("replays a launch from before the upgrade with the original command and no new id", async () => {
+    const home = temp.make("home-");
+    const threads: Threads = {
+      start: async ({ key, threadId }) => {
+        if (threadId !== undefined || key !== "older-command") throw new Error("T3 RPC request failed: Failed to launch thread");
+        return { id: "original" };
+      },
+      send: async () => true,
+      title: async () => "Title",
+    };
+    const launch = launchHere(threads, () => ({ critical: false, message: "" }), home);
+    expect(await launch({ title: "test", prompt: "test", commandId: "older-command", replay: true })).toMatchObject({ threadId: "original" });
+    expect(await startedFromSlack(home, "original", down)).toBe(true);
   });
 
   test("records the thread id T3 answers when T3 chose its own", async () => {

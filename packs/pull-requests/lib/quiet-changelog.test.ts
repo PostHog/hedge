@@ -48,6 +48,17 @@ test("an exact revert of a CHANGELOG.md commit that the review covered carries t
   expect(gate.code).toBe(0);
 });
 
+test("a revert of a code commit that the review covered still holds the gate", async () => {
+  let code = "";
+  const pr = await reviewedPullRequest(async (pr) => { code = await pr.commit("app.txt", "serve\n"); });
+
+  await pr.git("revert", "--no-edit", code);
+
+  const gate = await pr.hedge("gate");
+  expect(gate.output).toContain("HEAD not reviewed");
+  expect(gate.code).toBe(1);
+});
+
 for (const [shape, change] of [
   ["CHANGELOG.md and code together", async (pr: Checkout) => {
     writeFileSync(join(pr.repository, "CHANGELOG.md"), "# Changelog\n\n- Greet each member.\n");

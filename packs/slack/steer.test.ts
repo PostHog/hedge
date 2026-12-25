@@ -1109,6 +1109,31 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(saved.title).toBe(hub.launches[0]!.title);
     expect(saved).not.toHaveProperty("titleConfirmed");
   });
+
+  test("starts the launch again on the node it chose before the hub stopped, with the same command ID", async () => {
+    const runs: string[][] = [];
+    const sentIds: string[] = [];
+    let turns = 0;
+    let stopped = true;
+    const run = async (argv: string[], input?: string) => {
+      runs.push(argv);
+      sentIds.push((JSON.parse(input ?? "{}") as { commandId: string }).commandId);
+      if (stopped) throw new Error("the hub stopped");
+      return { code: 0, stdout: `${JSON.stringify({ threadId: "thread-1", url: urlOf("thread-1") })}\n`, stderr: "" };
+    };
+    const hub = rig([said(root, "why?")], { launch: launchOnNodes(["devbox-1", "devbox-2"], run, () => turns++) });
+    await hub.admit(mention(root));
+    const commandId = hub.state().pending[`C1:${root}:message`]!.commandId;
+
+    stopped = false;
+    hub.later(60_000);
+    await hub.source.retry();
+
+    expect(runs.map((argv) => argv.find((part) => part.startsWith("devbox-")))).toEqual(["devbox-1", "devbox-1"]);
+    expect(hub.state().threads![threadKey()]).toMatchObject({ threadId: "thread-1", where: "devbox-1" });
+    expect(hub.state().handled[`C1:${root}:message`]).toBeDefined();
+    expect(sentIds).toEqual([commandId, commandId]);
+  });
 });
 
 describe("the saved T3 threads of Slack threads", () => {

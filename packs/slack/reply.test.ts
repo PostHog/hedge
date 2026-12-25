@@ -544,6 +544,18 @@ describe("a reply token for a T3 thread", () => {
   });
 
   test.each([
+    ["visible replies on and a router with thread mute", {}, true, true],
+    ["a router without thread mute", {}, false, false],
+    ["visible replies off", { visible: () => false }, true, false],
+  ])("the private Started reply has the Mute button only with %s", async (_, options, threadMute, button) => {
+    const rig = await issuingMention({ ...options, threadMute });
+    await rig.admit(checkoutMention);
+
+    const started = rig.routerWrites.filter((write) => write.action === "ephemeral");
+    expect(started.map((write) => [write.action === "ephemeral" && "text" in write.parts[0]! && write.parts[0].text.startsWith("Started "), "muteButton" in write ? write.muteButton : "none"])).toEqual([[true, button ? true : "none"]]);
+  });
+
+  test.each([
     ["visible replies on and a router with both", {}, true, true, true, true],
     ["a router with channel posts but no thread mute", {}, false, true, false, true],
     ["a router with thread mute but no channel posts", {}, true, false, true, false],
@@ -574,6 +586,13 @@ describe("a reply token for a T3 thread", () => {
     expect(rig.routerWrites.filter((write) => write.action === "ephemeral").map((write) => ["muteButton" in write, "broadcastButton" in write])).toEqual([[false, false]]);
   });
 
+  test("a capture's private reply never has the Mute button", async () => {
+    const rig = await issuing({ threadMute: true });
+    await rig.admit(reaction("brain"));
+
+    expect(rig.routerWrites.filter((write) => write.action === "ephemeral").map((write) => "muteButton" in write)).toEqual([false]);
+  });
+
   test("a token never outlives the mark: it works until 25 hours after the owner marked, even when the hub starts the thread later", async () => {
     const rig = await issuing({ answers: [{ failed: "T3 is down" }] });
     await rig.admit(reaction("t3code"));
@@ -587,8 +606,11 @@ describe("a reply token for a T3 thread", () => {
     expect([last, await rig.replyWith(token)]).toEqual([{ ok: true }, denied]);
   });
 
-  test("no token and no reply section when the launcher starts threads on a box", async () => {
-    const rig = await issuing({ canReply: false });
+  test.each([
+    ["visible replies are off", { visible: () => false }],
+    ["the launcher starts threads on a box", { canReply: false }],
+  ])("no token and no reply section when %s", async (_, options) => {
+    const rig = await issuing(options);
     await rig.admit(reaction("t3code"));
 
     expect(rig.seen.map((one) => one.prompt.includes("slack-reply"))).toEqual([false]);
@@ -1435,7 +1457,7 @@ describe("a reply from a T3 thread through the real router", () => {
     expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge> · <${threadUrl}|Slack: checkout is broken>`);
   });
 
-  test("a post that Slack holds past the router's wait is called unknown", async () => {
+  test("a post that Slack holds past the router's wait, or past the command's own deadline, is called unknown", async () => {
     const rig = await started();
     const held = rig.router.slackApi.holdBot("chat.postMessage");
     const unknown = command(rig.home, rig.stateDir, "second");
@@ -1444,6 +1466,15 @@ describe("a reply from a T3 thread through the real router", () => {
     rig.router.clock.advance(12_000);
     expect([await waiting, unknown.printed]).toEqual([1, [`hedge slack-reply: ${unknownOutcome}.`]]);
     held.release();
+
+    const slow = rig.router.slackApi.holdBot("chat.postMessage");
+    const deadline = new AbortController();
+    const late = command(rig.home, rig.stateDir, "third", { deadline: () => deadline.signal });
+    const lateRun = late.run(["--token-file", tokenFile(rig.token!)]);
+    await slow.callArrived;
+    deadline.abort(new DOMException("The operation timed out.", "TimeoutError"));
+    expect([await lateRun, late.printed]).toEqual([1, [`hedge slack-reply: ${unknownOutcome}.`]]);
+    slow.release();
   });
 
   test("with slack.verbosity live, the hub posts the first status before T3 starts, and the thread adds a curated reaction and edits that same status message through the router", async () => {

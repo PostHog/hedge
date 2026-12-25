@@ -86,6 +86,12 @@ test("while no agent turn runs, compacts T3 Code, moves it to the newest nightly
   expect(calls).toEqual(["t3 --version", "t3 doctor --fix", "t3 update --yes --channel nightly", healthCheck()]);
 });
 
+test("leaves T3 Code alone while an agent turn runs, so the next run tries again", async () => {
+  const { run, calls } = stub({ "t3 --version": { code: 0, out: "t3 v1" } });
+  expect(await updateT3(run, t3Options({ busy: () => true }))).toEqual({ ok: false, lines: ["T3 Code: an agent turn is running, so the update waits for the next run."] });
+  expect(calls).toEqual(["t3 --version"]);
+});
+
 test("reports a T3 Code service that does not answer after the update, after ten tries", async () => {
   for (const answer of [{ code: 7, out: "" }, { code: 0, out: "{}" }]) {
     const { run, calls } = stub({ "t3 --version": { code: 0, out: "t3 v1" }, "t3 doctor --fix": { code: 0, out: "" }, "t3 update --yes --channel nightly": { code: 0, out: "" }, [healthCheck()]: answer });
@@ -103,6 +109,17 @@ test("finds the restarted service again on each try, since it writes its address
   const origin = () => origins[Math.min(read++, origins.length - 1)] ?? "";
   expect(await updateT3(run, t3Options({ origin }))).toEqual({ ok: true, lines: ["T3 Code: up to date, and its service answers."] });
   expect(calls.filter((call) => call.startsWith("curl"))).toEqual([healthCheck(), healthCheck(), healthCheck("http://127.0.0.1:4100")]);
+});
+
+test("does not update T3 Code when an agent turn starts while it compacts", async () => {
+  let started = false;
+  const { run, calls } = stub({ "t3 --version": { code: 0, out: "t3 v1" }, "t3 update --yes --channel nightly": { code: 0, out: "" } });
+  const compacting: Run = async (command) => {
+    if (command.join(" ") === "t3 doctor --fix") { started = true; return { code: 0, out: "" }; }
+    return run(command);
+  };
+  expect(await updateT3(compacting, t3Options({ busy: () => started }))).toEqual({ ok: false, lines: ["T3 Code: an agent turn is running, so the update waits for the next run."] });
+  expect(calls).not.toContain("t3 update --yes --channel nightly");
 });
 
 test("without a T3 Code service, only updates the CLI; without the CLI, skips T3 Code", async () => {

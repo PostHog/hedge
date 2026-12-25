@@ -72,6 +72,14 @@ describe("the limit per source", () => {
     paired.close();
   });
 
+  test("a clock that steps back into an exhausted minute keeps it exhausted", async () => {
+    const one = await router({ clientAddressHeader: "x-forwarded-for", start: Date.parse("2026-12-05T10:01:00Z") });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    await statuses(60, () => hub(one, from));
+    one.clock.time -= 30_000;
+    expect((await hub(one, from)).status).toBe(429);
+  });
+
   test("a clock corrected back by minutes frees an exhausted source after one more minute", async () => {
     const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
@@ -87,6 +95,16 @@ describe("the limit per source", () => {
     const from = { "x-forwarded-for": "203.0.113.7" };
     await statuses(60, () => hub(one, from));
     one.clock.time += 5 * minute;
+    expect((await hub(one, from)).status).toBe(429);
+  });
+
+  test("a wall clock stepped back and then restored frees no exhausted source before a minute has passed", async () => {
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
+    const from = { "x-forwarded-for": "203.0.113.7" };
+    await statuses(60, () => hub(one, from));
+    one.clock.time -= minute;
+    expect((await hub(one, from)).status).toBe(429);
+    one.clock.time += minute;
     expect((await hub(one, from)).status).toBe(429);
   });
 

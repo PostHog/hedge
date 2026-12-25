@@ -81,6 +81,8 @@ test.each([["low", 2], ["medium", 3], ["high", 4]] as const)("level %s caps the 
   expect(refused).toContain("revert");
   expect(refused).toContain(knownIssues);
   expect(refused).toContain(noRecreate);
+  expect(refused).not.toContain("--agent");
+  expect(refused).not.toContain("confirmation");
 
   const numbers = [...(await pr.hedge("show", "--round", "1")).output.matchAll(/^(\d+)\. /gm)].map(([, number]) => number);
   writeFileSync(join(pr.repository, "responses.md"), numbers.map((number) => `${number}. known: listed under Known issues\n`).join(""));
@@ -100,6 +102,9 @@ test("in mode full an agent opens no read past the cap, not even when the gate f
   expect(refused).not.toContain(capCard);
   expect(refused).toContain("No agent read runs past the cap in mode full (hedge mode show). No closing read runs: final read 2 reported no blocker.");
   expect(refused).not.toContain("Stop here, or ask the user");
+  expect(refused).not.toContain("--agent");
+  expect(await refusal(pr.hedge(...next, "--agent", "the gate fails only on HEAD"))).toContain("--agent");
+  expect(await refusal(pr.hedge(...next, "--standing", "the gate fails only on HEAD"))).toContain("--standing");
   expect(await refusal(pr.hedge("review-start", "--scope", "final", "--base", base))).toContain(spent(3, "medium"));
   expect(await refusal(pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", base))).toContain(spent(3, "medium"));
   expect(existsSync(join(pr.pullRequest, "reviews", "final-3"))).toBe(false);
@@ -325,6 +330,19 @@ test("a medium-level PR with a clean verify read before its first full panel can
   expect((await pr.hedge("gate")).output).not.toContain("no finished panel round on the PR");
 });
 
+test("past the budget at level medium the PR's first panel is refused without --override", async () => {
+  const { pr } = await pullRequestAt("medium");
+  let base = await pr.git("rev-parse", "HEAD");
+  await savedRead(pr, "1", "--scope", "full");
+  for (const read of [2, 3]) {
+    await pr.commit("feature.ts", `greet ${read}\n`);
+    await savedRead(pr, String(read), "--scope", "fixes", "--base", base);
+    base = await pr.git("rev-parse", "HEAD");
+  }
+  fakeModel(pr, "REVIEWER", clean);
+  await expect(pr.hedge("review")).rejects.toThrow(spent(3, "medium"));
+});
+
 test("--override stops with No mode when a lane has no own grant and incomplete T3 lineage", async () => {
   const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
   const next = await spendTo(pr, reviewer, 2);
@@ -334,6 +352,37 @@ test("--override stops with No mode when a lane has no own grant and incomplete 
   pr.choose("Run one more round");
   expect(await refusal(pr.hedge("review-start", "--scope", "final", "--base", base, "--override", override, "--thread", "thread-1"))).toContain("No mode: the T3 lineage of thread lane-orphan could not be read");
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("👤");
+});
+
+test("the help of review and review-start names the cap of each level and no agent read past it", async () => {
+  const pr = await checkout();
+  for (const command of ["review", "review-start"]) {
+    const help = (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
+    expect(help).toContain("sets its review cap: 2 reads at low, 3 at medium and 4 at high, round 1 included");
+    expect(help).toContain("At the cap, first check whether the closing read applies.");
+    expect(help).toContain("Auto and Full share one closing read per PR");
+    if (command === "review") expect(help).toContain("A closing read keeps Codex read-only");
+    expect(help).toContain("Only the user's --override runs another ordinary read past the cap");
+    expect(help).not.toContain("--agent");
+    expect(help).not.toContain("confirmation read");
+    expect(help).toContain("The round keeps the decision. List decisions with hedge decision list.");
+    expect(help).toContain("Never close and recreate a PR or split a small fix into a stack to reset a spent read budget.");
+  }
+  const review = (await pr.hedge("review", "--help")).output.replace(/\s+/g, " ");
+  expect(review).toContain("Every full read by one reviewer gets the earlier findings with their answers");
+  expect(review).toContain("hedge builds the prompt of a full read from the diff");
+  expect(review).toContain("A final read, --scope final, is a verify read: it reads the delta from --base to HEAD and the findings answered fixed since");
+  const start = (await pr.hedge("review-start", "--help")).output.replace(/\s+/g, " ");
+  expect(start).toContain("across quiet commits is refused, unless the user's --override asks for it. A later round with the user's --override may be --scope full");
+  const standing = (await pr.hedge("standing", "--help")).output.replace(/\s+/g, " ");
+  expect(standing).toContain("Kinds review, judge and post-deploy-watch are retired: a review round past the cap needs the user's --override");
+});
+
+test("review and review-start refuse --agent", async () => {
+  const { pr } = await pullRequestAt("medium", "non-critical", "full");
+  for (const command of ["review", "review-start"]) {
+    expect(await refusal(pr.hedge(command, "--scope", "full", "--agent", "one more read"))).toStartWith("Unknown option --agent");
+  }
 });
 
 test("the pack's review ceiling question names the cap of each level", () => {

@@ -24,6 +24,12 @@ afterEach(() => {
 
 const person = { team: "T0000000001", user: "U0000000001" };
 const slackGrantedScopes = "identify,reactions:read";
+const gitIn = (home: string) => async (argv: string[]) => {
+  const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_") && name !== "XDG_CONFIG_HOME");
+  const child = Bun.spawn(argv, { cwd: home, env: { ...Object.fromEntries(inherited), HOME: home, GIT_CONFIG_NOSYSTEM: "1" }, stdout: "pipe", stderr: "pipe" });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code, stdout, stderr };
+};
 const sharedSecretPath = (home: string) => join(home, ".config/hedge/secrets/slack/shared");
 
 async function routerUnderTest(settings: Parameters<typeof startTestRouter>[0] = {}) {
@@ -214,6 +220,26 @@ describe("hedge slack-trigger pair", () => {
     expect(printed[0]).toBe(`Hedge pairs this hub with the shared Slack app at ${router.router.url.origin}, so the app passes your Slack marks to it.`);
   });
 
+  test("saves nothing when Slack says the sealed token belongs to another person", async () => {
+    const router = await routerUnderTest();
+    let token = "";
+    const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: "U0000000002" } : { ok: false, error: "invalid_auth" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
+      print: (line) => printed.push(line),
+      readSecret: async () => {
+        const signedIn = await signIn(router, printed);
+        token = signedIn.token;
+        return signedIn.code;
+      },
+    }));
+
+    expect(code).toBe(1);
+    expect(failure(printed)).toBe(`Pairing failed: Slack did not confirm that the token belongs to ${person.user} in ${person.team}.\nNext: Run hedge slack-trigger pair again.`);
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
+  });
+
   test.each([
     ["can also post and react", "reactions:read,chat:write,reactions:write", "Slack lets the shared app also use chat:write, reactions:write as you."],
     ["can also post, next to the identity Slack adds to every user token", "identify,reactions:read,chat:write", "Slack lets the shared app also use chat:write as you."],
@@ -250,6 +276,7 @@ describe("hedge slack-trigger pair", () => {
     const printed: string[] = [];
     const deps = pairDeps(home, router, slack.base, {
       slackUserId: () => { throw new Error("slack.userId has no value. Set it with hedge set slack.userId=<value>."); },
+      run: gitIn(home),
       print: (line) => printed.push(line),
       readSecret: async () => {
         const signedIn = await signIn(router, printed);
@@ -258,6 +285,7 @@ describe("hedge slack-trigger pair", () => {
       },
     });
     deps.env = { HEDGE_SETTINGS: JSON.stringify({ "slack.router": router.router.url.href }) };
+    expect(await gitIn(home)(["git", "config", "--get", "user.name"])).toEqual({ code: 1, stdout: "", stderr: "" });
     const code = await slackTrigger(["pair"], deps);
 
     expect(code).toBe(0);
@@ -311,6 +339,21 @@ describe("hedge slack-trigger pair", () => {
       "   That looks like six words instead of a pairing code starting with hsp_. If Slack's page showed six words, cancel pairing and ask the router's operator to update the router. Otherwise paste the code starting with hsp_ from the page.",
       ...notCodes.map(() => "   That was not a pairing code starting with hsp_. Copy and paste the whole code from the page without changes."),
     ]);
+  });
+
+  test("saves nothing and says why when Slack refuses the sealed token", async () => {
+    const router = await routerUnderTest();
+    const slack = slackFor(() => ({ ok: false, error: "token_revoked" }));
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
+      print: (line) => printed.push(line),
+      readSecret: async () => (await signIn(router, printed)).code,
+    }));
+
+    expect(code).toBe(1);
+    expect(failure(printed)).toBe("Pairing failed: Slack did not confirm the token from the sign-in.\nNext: Run hedge slack-trigger pair again.");
+    expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
   test("saves nothing when the router ends the registration after five wrong codes", async () => {
@@ -1110,6 +1153,14 @@ describe("hedge slack-trigger pair --agent", () => {
 
     expect(code).toBe(1);
     expect(failure(printed)).toBe("Pairing failed: Hedge stopped on an unexpected error.\nNext: Run hedge slack-trigger pair again.");
+  });
+
+  test("refuses as a JSON line on a machine that is not the hub", async () => {
+    const home = temp.make("home-");
+    const printed: string[] = [];
+    const code = await slackTrigger(["pair", "--agent"], pairDeps(home, "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: (line) => printed.push(line), onHub: false }));
+
+    expect([code, printed.map((line) => JSON.parse(line))]).toEqual([1, [{ step: "failed", reason: "This machine is not your hub. Pairing runs on the hub, where the Slack trigger runs.", next: "Run hedge slack-trigger pair on your hub." }]]);
   });
 
   test("serves the sign-in page and the refusal page with the same Hedge mark as the site", async () => {

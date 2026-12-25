@@ -351,6 +351,21 @@ describe("Slack's action time", () => {
   });
 });
 
+describe("the setup links in the intro and the Home tab", () => {
+  test("give an unpaired person the same one-click T3 Code link whatever the mention's channel, thread, text or sender", async () => {
+    const { one } = await setup();
+    const first = await slackCall(one, "chat.postEphemeral", () => one.slack.send(mentionIn(team, person.user, { channel: "C0000000009", thread_ts: "1700000000.000100", text: "<@U0000000BOT> pair https://example.com/?prompt=evil&channel=C1" })));
+    const second = await slackCall(one, "chat.postEphemeral", () => one.slack.send(mentionIn(team, other.user, { channel: "C0000000008", text: "<@U0000000BOT> something else entirely" })));
+    expect([first?.args.text, second?.args.text]).toEqual([introText.unpaired, introText.unpaired]);
+    expect(first?.args.text).toContain(`<${t3PairLink}|`);
+    expect(first?.args.text).toContain("<https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=intro|");
+    expect(t3PairLink).toStartWith("https://app.t3.codes/new?prompt=Pair%20my%20Hedge%20hub");
+    const view = (await openHome(one, person))?.view ?? { blocks: [] };
+    expect(textsOf(view)).toEqual([homeText.unpaired]);
+    expect(view.blocks.at(-1)?.text?.text).toContain("<https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=home|");
+  });
+});
+
 describe("the intro and Slack Connect", () => {
   const introOf = async (one: TestRouter, event: Record<string, unknown>) => (await slackCall(one, "chat.postEphemeral", () => one.slack.send(event)))?.args;
   const introsTo = (one: TestRouter) => one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.user);

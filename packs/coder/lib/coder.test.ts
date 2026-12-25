@@ -296,6 +296,22 @@ test("stop, delete, start and extend address the workspace by the id the pool re
   expect(calls).toEqual([]);
 });
 
+test("creating a box has a time limit on every Coder API request", async () => {
+  const signals: Array<AbortSignal | undefined> = [];
+  const answers: Record<string, unknown> = {
+    "/api/v2/templates": [{ id: "tpl-1", name: "linux-box", active_version_id: "v-1" }],
+    "/api/v2/templateversions/v-1/rich-parameters": [],
+    "/api/v2/users/me/workspace/devbox-1": { id: "ws-1", latest_build: { id: "build-1" } },
+    "/api/v2/workspacebuilds/build-1/parameters": [],
+    "/api/v2/users/me/workspaces": { id: "ws-new" },
+  };
+  const fetcher = (async (url: string, init?: RequestInit) => (signals.push(init?.signal ?? undefined), Response.json(answers[url.replace("https://coder.example.com", "")]))) as unknown as typeof fetch;
+  const coder = new Coder({ ...settings, home: homeWith({}), env: { CODER_SESSION_TOKEN: "t" }, fetch: fetcher });
+  expect(await coder.create("box-lane", "devbox-1", 120)).toBe("ws-new");
+  expect(signals).toHaveLength(5);
+  expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
+});
+
 test("a call that hands its output through to the caller still has a time limit and kills its process group", async () => {
   const ready = join(temp.make("hedge-ready-"), "ready");
   const bin = sandboxBin({ hang: `${announce(ready)}\n${hangs}` });

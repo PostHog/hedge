@@ -122,6 +122,16 @@ test("hedge thread send accepts --mode after --host", async () => {
   ]);
 });
 
+test("hedge thread send keeps --mode words after the thread id as part of the message", async () => {
+  const t3 = await stub();
+  const { output } = await thread(t3, ["send", "--host", "this-box", "mcp:local-busy", "Start", "--mode", "queue"]);
+
+  expect(JSON.parse(output)).toMatchObject({ host: "this-box", threadId: "mcp:local-busy", delivery: "steered" });
+  expect(sends(t3)).toEqual([
+    expect.objectContaining({ threadId: "mcp:local-busy", message: "Start --mode queue", mode: "auto" }),
+  ]);
+});
+
 test("hedge thread send refuses an unknown --mode without sending", async () => {
   const t3 = await stub();
 
@@ -148,6 +158,15 @@ const linkedCardOn = (providerInstanceId: string) => linkedThread("mcp:linked-ca
 const localCard = localCardOn("claudeAgent");
 const linkedCard = linkedCardOn("codex");
 const writable = { ...linkedEnvironment, access: "full-access" };
+
+test("hedge thread send leaves auto to T3 for a running Claude turn that waits on a question card on this machine", async () => {
+  const t3 = await stub(fixture([linkedEnvironment], linkedThreads, [localCard]));
+
+  const { output } = await thread(t3, ["send", "--host", "this-box", "mcp:local-card", "FYI"]);
+
+  expect(sends(t3)).toEqual([expect.objectContaining({ threadId: "mcp:local-card", message: "FYI", mode: "auto" })]);
+  expect(JSON.parse(output)).toMatchObject({ threadId: "mcp:local-card", delivery: "steered" });
+});
 
 test("hedge thread send leaves auto to T3 for a running Codex turn that waits on a question card on a linked machine", async () => {
   const t3 = await stub(fixture([writable], [...linkedThreads, linkedCard]));
@@ -228,6 +247,16 @@ test("T3's refusal of a linked send is shown as T3 words it", async () => {
   const t3 = await stub();
 
   await expect(thread(t3, ["send", "--host", "devbox-2", "mcp:linked-conductor", "Hi"])).rejects.toThrow("Thread mcp:linked-conductor runs in full-access mode, above this caller's.");
+});
+
+test("words after the thread id are the message, even when they look like flags", async () => {
+  const t3 = await stub();
+  const { code, output } = await thread(t3, ["send", "--host", "this-box", "mcp:everywhere", "Explain", "--host", "devbox-2"]);
+
+  expect(code).toBe(0);
+  expect(JSON.parse(output)).toMatchObject({ host: "this-box", threadId: "mcp:everywhere" });
+  expect(sends(t3)).toEqual([expect.objectContaining({ threadId: "mcp:everywhere", message: "Explain --host devbox-2" })]);
+  expect(dispatched(t3)).toEqual([]);
 });
 
 test("a short id finds a linked thread the same way it finds a local one, and an id that fits two threads is refused", async () => {

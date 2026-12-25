@@ -160,11 +160,14 @@ describe("the signed Mute button value", () => {
   });
 });
 
-describe("the muted_threads table", () => {
+describe.each([
+  ["SQLite", databaseFile],
+  ["memory", () => ":memory:"],
+])("the muted_threads table on %s", (_name, urlOf) => {
   const markId = "Ev0000000001";
   const open = async () => {
     let time = Date.parse("2026-12-05T10:00:00Z");
-    const store = await openStore(databaseFile(), { now: () => time, after: () => () => undefined, counts: createCounts(() => time, () => undefined) });
+    const store = await openStore(urlOf(), { now: () => time, after: () => () => undefined, counts: createCounts(() => time, () => undefined) });
     closers.push(store.close);
     return { store, advance: (ms: number) => (time += ms) };
   };
@@ -628,6 +631,14 @@ describe("the Mute button on the router's messages", () => {
     expect(edited(one, 1).blocks[0]).toMatchObject({ block_id: statusBlockId(2), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
   });
 
+  test("a status in a thread signs the thread's parent, so every mark of the person in that thread shares one mute", async () => {
+    const { one, hub, key } = await setup();
+    one.slackApi.threadReply("1700000000.000400", root);
+    const id = await marked(one, hub, replyIn(root));
+    expect(await write(hub, id, status("hi"))).toEqual({ ok: true });
+    expect(posted(one).blocks[0]).toMatchObject({ block_id: statusBlockId(0), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
+  });
+
   test("an ephemeral reply carries the button only when the hub asks for it, with no revision, keeps its text, and an ephemeral without it sends no blocks", async () => {
     const { one, hub, key } = await setup();
     const id = await marked(one, hub);
@@ -960,6 +971,12 @@ describe("the unmute write", () => {
     expect(await write(hub, fresh, { action: "post", text: "hi" })).toEqual(mutedByOwner);
     expect(await write(hub, fresh, unmute())).toEqual({ ok: true });
     expect(await write(hub, fresh, { action: "post", text: "hi" })).toEqual({ ok: true });
+  });
+
+  test("counts toward the mark's 10 private feedback writes", async () => {
+    const { hub, id } = await mutedThread();
+    for (let n = 0; n < 10; n += 1) expect(await write(hub, id, unmute(n + 1))).toEqual({ ok: true });
+    expect(await write(hub, id, unmute(11))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
   });
 });
 

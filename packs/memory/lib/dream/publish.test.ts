@@ -67,6 +67,22 @@ test("publish rebases the Dream's commits onto the memory repo's newer main, pus
   expect(mainOf(home, "show", "main:memory/tech/new.md")).toContain("name: new");
 });
 
+test("publish signs the commits it rebases onto main, as the checkout's signing settings say", async () => {
+  const { home, laptop, checkout, worktree, io } = await dreamWorktree();
+  commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
+  commit(worktree, "Report: 2026-11-05", { "dreams/2026-11-05.md": "1 session from hub.\n" });
+  commit(laptop, "memory: laptop", { "memory/tech/new.md": note("new") });
+  git(laptop, "push", "-q", "origin", "HEAD:main");
+  signCommits(worktree, home);
+  const { io: dream } = io();
+
+  expect(await dreamCommand(["publish", worktree], dream)).toBe(0);
+
+  git(checkout, "fetch", "-q", "origin", "main");
+  expect(mainOf(home, "log", "--format=%s", "-2", "main")).toBe("Report: 2026-11-05\nCondense: rule");
+  expect([isSigned(checkout, "origin/main"), isSigned(checkout, "origin/main~1")]).toEqual([true, true]);
+});
+
 test("publish rebases once more when signing times out, and stops with a clear line when it times out again", async () => {
   const { home, laptop, checkout, worktree, io } = await dreamWorktree();
   commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });

@@ -410,6 +410,21 @@ describe("visible thread replies", () => {
     ]);
   });
 
+  test("a post mentions the people it names by their Slack member ID, at most 5 of them, and keeps every other Slack syntax as plain text", async () => {
+    const { one, hub, database } = await setup({ allowVisibleReplies: true });
+    await allowPosts(database);
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    const escapedOnes = "<@U0123456789|fake> <!channel> <!here> <!everyone> <!subteam^S0123456789> <!date^1700000000^{date}|today> <#C0123456789> <https://evil.example|link> <mailto:someone> <@u0123456789> <@U12> <@U0123456789ABCDEFG> &lt;@U0123456789&gt;";
+    const many = ["U0000000011", "U0000000012", "W0000000013", "U0000000014", "U0000000015", "U0000000016"].map((user) => `<@${user}>`).join(" ");
+    expect(await write(hub, id, { action: "post", text: `<@U0123456789> and <@W0123456789> ${escapedOnes}` })).toEqual({ ok: true });
+    expect(await write(hub, id, { action: "post", text: `${many} <@U0000000011>` })).toEqual({ ok: true });
+    const sections = one.slackApi.callsOf("chat.postMessage").map((call) => JSON.parse(call.args.blocks ?? "[]")[0].text.text);
+    expect(sections).toEqual([
+      "<@U0123456789> and <@W0123456789> &lt;@U0123456789|fake&gt; &lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S0123456789&gt; &lt;!date^1700000000^{date}|today&gt; &lt;#C0123456789&gt; &lt;https://evil.example|link&gt; &lt;mailto:someone&gt; &lt;@u0123456789&gt; &lt;@U12&gt; &lt;@U0123456789ABCDEFG&gt; &amp;lt;@U0123456789&amp;gt;",
+      "<@U0000000011> <@U0000000012> <@W0000000013> <@U0000000014> <@U0000000015> &lt;@U0000000016&gt; <@U0000000011>",
+    ]);
+  });
+
   test("a post renders its Markdown as Slack mrkdwn, links only to the router's allowed hosts, and keeps the footer's Hedge link escaped", async () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true, linkHosts: ["hedge.example"] });
     await allowPosts(database);
@@ -487,6 +502,17 @@ describe("visible thread replies", () => {
     one.slackApi.answerBot("chat.postMessage", { ok: false, error: "msg_too_long" });
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "unavailable" });
     expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(4);
+  });
+
+  test("a post that Slack answers with a 200 whose body has no true or false ok is reported as unknown", async () => {
+    const { one, hub } = await setup({ allowVisibleReplies: true });
+    expect((await one.slack.interact(homeClick(person.team, person.user, "on", "1700000001.000001"))).status).toBe(200);
+    expect(await hub.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    for (const body of [{}, { error: "internal_error" }, { ok: 1, ts: "1700000001.000200" }]) {
+      one.slackApi.answerBot("chat.postMessage", body);
+      expect(await write(hub, id, { action: "post", text: "hi" })).toMatchObject({ ok: false, code: "unavailable", unknown: true });
+    }
   });
 });
 
@@ -681,6 +707,17 @@ describe("limits and Slack's answers", () => {
     expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
     expect(await write(hub, first, { action: "post", text: " " })).toEqual({ ok: false, code: "invalid" });
     expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+  });
+
+  test("a hub refused 40 times at its 5 writes at once is closed", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    const held = one.slackApi.holdBot("reactions.add");
+    for (let index = 0; index < 5; index += 1) send(hub, id, { action: "react", emoji: "eyes" });
+    await held.arrived(5);
+    for (let index = 0; index < 40; index += 1) expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 5 writes at once per hub" });
+    expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+    held.release();
   });
 
   test("the router runs 20 writes at once across all hubs; the next hub's write is rate_limited until one ends", async () => {

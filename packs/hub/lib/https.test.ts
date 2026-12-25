@@ -78,6 +78,7 @@ test("install puts Caddy in only when it is missing, and masks the packaged syst
   const mask = calls.indexOf("sudo -n systemctl mask caddy.service caddy-api.service");
   expect(mask).toBeGreaterThanOrEqual(0);
   expect(calls.indexOf("sudo -n apt-get install -y caddy")).toBe(mask + 1);
+  expect(hub().calls.some((call) => call.includes("apt-get"))).toBe(false);
 });
 
 test("install keeps an unmanaged system Caddy service and stops", async () => {

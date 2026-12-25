@@ -92,6 +92,20 @@ test("in mode supervised level set refuses a choice that joins the level and its
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow(`The user chose "Medium(Recommended)", which names no level`);
 });
 
+test("in mode supervised level set refuses another PR's card", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium", "Which review level does example/product#7 get?");
+  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow("not the level card");
+});
+
+test("a level card with words after the question is refused before its answer is used, and the level stays derived", async () => {
+  const { pr } = await supervisedAt("low");
+  pr.choose("Medium", `${levelCard} It touches the gate.`);
+  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow("not the level card");
+  expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
+  expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
+});
+
 test("a level the user picked with 👍 through decision record sets the level, and its budget ends the reads without --override", async () => {
   const { pr, reviewer } = await supervisedAt("low");
   pr.choose("medium", levelCard);

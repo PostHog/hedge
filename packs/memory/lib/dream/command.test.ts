@@ -306,6 +306,18 @@ test("the analyst comes from the model table's lookup row, for Claude and for Co
   expect(analystPrompt).not.toMatch(/\b(he|his|him)\b/);
 });
 
+test("budget prints the memory problems and exits 1, and exits 0 once memory is within budget", async () => {
+  const home = hubHome();
+  const { io: dream, printed } = io(home);
+  writeHome(home, { ".agents/memory/stray.md": "no frontmatter\n" });
+  expect(await dreamCommand(["budget"], dream)).toBe(1);
+  expect(printed.join("\n")).toContain("stray.md: no index links it");
+  writeHome(home, { ".agents/memory/MEMORY.md": "# Memory\n- [Stray](stray.md) — a note\n", ".agents/memory/stray.md": "---\nname: stray\ndescription: a note\nmetadata:\n  type: user\n---\nA fact.\n" });
+  printed.length = 0;
+  expect(await dreamCommand(["budget"], dream)).toBe(0);
+  expect(printed).toEqual(["Memory is within budget."]);
+});
+
 test("collect refuses a --since value that is not a time, and asks no machine", async () => {
   const { io: dream, peerCalls } = io(hubHome());
   await expect(dreamCommand(["collect", "--since", "2026-11-01 $(printf dream-injected)"], dream)).rejects.toThrow("Cannot read --since");
@@ -548,7 +560,10 @@ test("findings.md and the run name a failed Claude analyst's cause only from the
 test("recheck finding 4: findings.md and the run name only a fixed failure category for an analyst, never its error text", async () => {
   const secret = ["PASSWORD=", "fake", "AnalystError", "88993"].join("");
   const answers: Array<[string, Spawn]> = [
+    ["bad answer", async () => ({ code: 0, stdout: JSON.stringify({ is_error: true, result: secret }) })],
     ["bad answer", async () => ({ code: 0, stdout: `not json ${secret}` })],
+    ["exit 3", async () => ({ code: 3, stdout: secret })],
+    ["timed out", async () => ({ code: 137, stdout: secret, timedOut: true })],
     ["not started", async () => { throw new Error(`spawn failed: ${secret}`); }],
   ];
   for (const [reason, spawn] of answers) {
@@ -560,6 +575,12 @@ test("recheck finding 4: findings.md and the run name only a fixed failure categ
     const leaked = [...filesIn(join(home, ".local/state/hedge/dream")).filter((path) => readFileSync(path, "utf8").includes("AnalystError")), ...said.filter((text) => text.includes("AnalystError"))];
     expect([reason, leaked]).toEqual([reason, []]);
   }
+  const home = hubHome();
+  const run = twoDigests(home);
+  const { io: dream } = io(home, { onPeer: async () => ok(), analyst: () => async () => { throw new Error(secret); } });
+  expect(await dreamCommand(["analyze", run], dream)).toBe(1);
+  expect(readFileSync(join(run, "findings.md"), "utf8")).toContain("- a.json: not started");
+  expect(readFileSync(join(run, "findings.md"), "utf8")).not.toContain("AnalystError");
 });
 
 test("an analyst row of a T3 provider that has no CLI here is refused with a sentence that names the row", () => {

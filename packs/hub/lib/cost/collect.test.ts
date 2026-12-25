@@ -77,6 +77,15 @@ test("only the allowlisted fields reach disk or the log: no account, key, addres
   expect(lines.join("\n")).not.toContain(managementKey);
 });
 
+test("a subscription is named by the short id the balancer logs, the same on every run", async () => {
+  const home = hub();
+  await collect(home, fakeQueue([fixture[0]!]).fetch);
+  await collect(home, fakeQueue([{ ...fixture[0]!, timestamp: "2026-12-04T23:59:59Z" }, { ...fixture[0]!, auth_index: secondIndex, timestamp: "2026-12-04T23:59:59Z" }]).fetch);
+  const keys = rowsOf(join(costDir(home), "requests/2026-12-04.jsonl")).map((row) => row.subscription);
+  expect(keys[0]).toBe(keys[1]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
 test("a Codex record reads the weekly window, primary or secondary, and a record without quota headers has no week", async () => {
   const home = hub();
   const weeklyPrimary = { ...fixture[1]!, response_headers: { "X-Codex-Primary-Used-Percent": ["55"], "X-Codex-Primary-Window-Minutes": ["10080"], "X-Codex-Primary-Reset-At": ["1796888260"], "X-Codex-Secondary-Used-Percent": ["3"], "X-Codex-Secondary-Window-Minutes": ["300"] } };

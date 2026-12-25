@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
+import * as registry from "./pool.ts";
 import { forget, giveBack, leave, poolFile, pooled, record, recorded, settle, stay, take, withPool, type Pool } from "./pool.ts";
 
 const temp = tempDirs();
@@ -72,4 +73,8 @@ test("a pool file from the old code keeps its boxes: refreshing ones are free ag
   expect(pooled(file)).toEqual(["box-a", "box-b"]);
   await change(file, () => undefined);
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ free: ["box-a", "box-b"], boxes: { "box-a": { id: "ws-a" }, "box-b": { id: "ws-b" }, "box-c": { id: "ws-c", claim: "c-1" } } });
+});
+
+test("the pool has no hold, renew or token any more: nothing can be accepted on an expired lease, because no lease exists", () => {
+  expect(Object.keys(registry).filter((name) => /hold|renew|token|own|drop|give$/i.test(name))).toEqual([]);
 });

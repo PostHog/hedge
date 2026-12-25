@@ -322,6 +322,29 @@ describe("T3 settings while T3 Code is stopped", () => {
     expect(read(home, ".config/hedge/t3-settings.json")[settingsFile].map((field: { path: string[] }) => field.path)).toEqual([["defaultThreadEnvMode"], ["sidebarAutoSettleAfterDays"]]);
   });
 
+  test("leaves the T3 Code app's update track to the app on a new Mac", async () => {
+    const mac = temp.make("home-");
+    write(mac, desktopFile, { mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, updateChannel: "latest", updateChannelConfiguredByUser: false });
+    const result = await seed(plan("darwin", base), mac);
+    expect(read(mac, desktopFile)).toEqual({ mainWindowBounds: { x: 0, y: 0, width: 800, height: 600 }, updateChannel: "latest", updateChannelConfiguredByUser: false });
+    expect(result.actions.map((action) => action.target)).toEqual([settingsFile]);
+    const fresh = temp.make("home-");
+    await seed(plan("darwin", base), fresh);
+    expect(existsSync(join(fresh, desktopFile))).toBe(false);
+    const linux = temp.make("home-");
+    await seed(plan("linux", base), linux);
+    expect(existsSync(join(linux, desktopFile))).toBe(false);
+  });
+
+  test("hedge apply on a Mac refuses to adopt the app's desktop settings, since Hedge no longer writes them", async () => {
+    const home = temp.make("home-");
+    const stopped = fakeServer({ up: false });
+    const adapter = t3Adapter({ run: runner(stopped).run, server: stopped.server, user: "octo", uid: 1000, env: {} });
+    await expect(apply(plan("darwin", base), { home, adapters: [adapter], adopt: [desktopFile] })).rejects.toThrow(`nothing to adopt at ${desktopFile}: no part of your profile writes it`);
+    expect(existsSync(join(home, desktopFile))).toBe(false);
+    expect((await apply(plan("darwin", base), { home, adapters: [adapter], adopt: [settingsFile] })).ok).toBe(true);
+  });
+
   test("a Mac that Hedge set to the nightly track keeps that track after an apply, and Hedge still removes a settings.json key the profile drops", async () => {
     const home = temp.make("home-");
     await seed(plan("darwin", base), home);

@@ -34,6 +34,12 @@ test("Hub links puts HTTPS and the devbox tunnels on the hub, the hosts entry on
   expect(linkedHubItems(linux)).toEqual({ steps: [], jobs: [], human: [] });
 });
 
+test("the Mac's trust step names the command that prints the hub's certificate and says how to trust it", () => {
+  const step = resolveEngine(sources, { packs: ["hub"], settings: { "hub.alias": "my-hub" } }, mac).human.find((item) => item.id === "hub-https-trust")!;
+  expect(step.say).toContain("hedge hub-https ca");
+  expect(step.say).toContain("Always Trust");
+});
+
 test("Hub links plans nothing while the workflow is off or the Hub pack is not on", () => {
   for (const machine of [hub, devbox, mac]) {
     expect(linkedHubItems(machine, { workflows: { "linked-hub": false } })).toEqual({ steps: [], jobs: [], human: [] });

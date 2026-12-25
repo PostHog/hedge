@@ -715,6 +715,11 @@ test("a dry run marks a paused subscription that the next run resumes with an ar
   expect(lines).toContain("Claude subscription 1: priority 7, paused -> priority 1, 7d 20% resets in 1d 0h, 5h unknown");
 });
 
+test("hedge cli-proxy usage runs only on the hub", async () => {
+  const { machine } = proxyMachine(temp.make, { env: {} }, {}, { role: "devbox" });
+  await expect(cliProxy("usage", machine)).rejects.toThrow("hedge cli-proxy usage runs only on the hub");
+});
+
 function snapshot(dir: string): Record<string, string> {
   return Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => {
     const path = join(entry.parentPath, entry.name);

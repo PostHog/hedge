@@ -190,3 +190,11 @@ test("a read's history stays whole when no read alone carries a secret, even whe
 
   expect(reviewer.prompts().at(-1)).toContain(`2.1 fixed: `);
 });
+
+test("the rule for repeats keeps the severity of a finding whose harm grew since its answer", async () => {
+  const { pr, reviewer } = await pullRequest(major("greet"));
+  const base = await panelRejected(pr);
+  reviewer.answer("No findings.\n");
+  await read(pr, base, 1);
+  expect(reviewer.prompts().at(-1)).toContain("When the answer no longer holds, or the finding now does more harm than when it was answered, keep the severity.");
+});

@@ -206,6 +206,16 @@ describe("the Own-account balancing workflow", () => {
   test("is off by default, needs only the hub, and its risk quotes the Anthropic terms word for word", () => {
     const workflow = manifest().workflows!.find((item) => item.id === "own-account-balancing")!;
     expect(workflow).toMatchObject({ name: "Own-account balancing", default: false, needs: ["hub"] });
+    for (const quote of [
+      "https://www.anthropic.com/legal/aup",
+      "Do Not Abuse Our Platform",
+      "\"Resell, proxy, or otherwise provide access to Claude through unauthorized means, including services that route requests through consumer subscriptions or misrepresent the product or client being used\"",
+      "https://www.anthropic.com/legal/consumer-terms",
+      "\"You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else.\"",
+      "\"Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise.\"",
+      "2026-11-05",
+      "only for your own subscriptions, never for someone else's",
+    ]) expect(workflow.risk).toContain(quote);
     expect(plan({ packs: ["hub"] }, hub).workflows.find((item) => item.id === "own-account-balancing")).toMatchObject({ active: false, reason: "turned off" });
   });
 
@@ -235,6 +245,10 @@ describe("the Own-account balancing workflow", () => {
       const items = proxyItems(plan({ ...balancing, plan: ai }, hub));
       expect([items.steps, items.jobs]).toEqual([ai === "codex" ? ["cli-proxy"] : ["cli-proxy", "security-models"], ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 1 every 1d"]]);
     }
+  });
+
+  test("the planned Codex provider is the table the route switch recognizes as Hedge's own", () => {
+    expect(plan(balancing, devbox).config.find((entry) => entry.key === "model_providers.hedge-proxy")?.value).toEqual(codexProviderTable);
   });
 
   test("a devbox on the both plan gets a Codex config that uses the proxy's Responses route and reads the client key from its private file; a Mac gets none", async () => {
@@ -335,6 +349,12 @@ describe("the Own-account balancing workflow", () => {
     expect(claude()).toEqual({ model: "opus" });
     expect(off.stdout).toContain("To do: Took Hedge's proxy route out of .claude/settings.json, and with it your env.ANTHROPIC_AUTH_TOKEN, which only worked through that route.");
     expect(off.stdout).not.toContain("my-token");
+  });
+
+  test("sends Claude Code to the loopback proxy, and keeps the client key out of the settings: Claude reads it from a private file", () => {
+    const config = plan(balancing, devbox).config.filter((entry) => entry.workflow === "own-account-balancing");
+    expect(Object.fromEntries(config.filter((entry) => entry.provider === "claude").map((entry) => [entry.key, entry.value]))).toEqual({ "env.ANTHROPIC_BASE_URL": "http://127.0.0.1:8317", apiKeyHelper: "cat \"$HOME/.config/hedge/cli-proxy.key\"", "env.ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5" });
+    expect(config.map((entry) => entry.pack)).toEqual(["hub", "hub", "hub", "hub", "hub"]);
   });
 
   test("each provider's route waits for its own check, so one provider down never moves the other", () => {
@@ -479,6 +499,12 @@ describe("the Own-account balancing workflow", () => {
       expect(JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"))).toEqual({ env: { ANTHROPIC_BASE_URL: gateway } });
       expect(parse(readFileSync(join(home, ".codex/config.toml"), "utf8"))).toEqual({ model_provider: "work" });
       expect((await check(shaped, { home, adapters: [providerConfigAdapter()], run: realCheck(home, both) })).ok).toBe(true);
+    });
+
+    test("a proxy that answers routes both", async () => {
+      const { claude, codex } = await applied(homeWith(), both);
+      expect(claude.apiKeyHelper).toBe("cat \"$HOME/.config/hedge/cli-proxy.key\"");
+      expect(codex.model_provider).toBe("hedge-proxy");
     });
   });
 
@@ -1048,6 +1074,17 @@ describe("the Own-account balancing workflow", () => {
       const todo = failed.findings.find((finding) => finding.id === "route:.claude/settings.json");
       expect(todo).toEqual({ id: "route:.claude/settings.json", pack: "engine", say: "Took Hedge's proxy route out of .claude/settings.json, and with it your env.ANTHROPIC_AUTH_TOKEN, which only worked through that route.", todo: true });
       expect(JSON.stringify(failed.findings)).not.toContain("my-token");
+    });
+
+    test("a job the Jobs adapter refuses still lets apply take the route to a proxy that turned unsafe out, and apply fails with the job's reason", async () => {
+      const { home, result, route, options } = runningHub("claude", { credentials: [{ provider: "claude" }] });
+      expect((await apply(result, options)).ok).toBe(true);
+      expect(route()).toBe("http://127.0.0.1:8317");
+      mkdirSync(join(dataDir(home), "plugins"), { recursive: true });
+      writeFileSync(join(dataDir(home), "plugins/other.so"), "plugin");
+      const badJob: Plan = { ...result, jobs: [{ id: "bad id", command: ["hedge", "box", "sweep"], schedule: { every: "always" }, pack: "hub" }] };
+      await expect(apply(badJob, { ...options, adapters: [jobsAdapter(), providerConfigAdapter()] })).rejects.toThrow("job id bad id of the hub pack may hold only");
+      expect(route()).toBeUndefined();
     });
 
     test("a job the Jobs adapter refuses still lets apply take the route and the token beside it out, and the error that apply throws holds the To do that names the token", async () => {

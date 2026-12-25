@@ -189,6 +189,22 @@ test("a code span that holds a longer backtick run keeps its pipes, so a [base] 
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
 });
 
+test("a docs-only major whose location sits in backticks before its line buys no other round", async () => {
+  const pr = await checkout();
+  const reviewed = await firstRound(pr, ["- major | `README.md`:12 | the setting is named wrong | anchor: greet 1"], ["1. fixed: the docs name it right"]);
+  await pr.commit("README.md", lines(3, "explain"));
+
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(stops);
+});
+
+test("a docs-only major whose location sits in a double-backtick span buys no other round", async () => {
+  const pr = await checkout();
+  const reviewed = await firstRound(pr, ["- major | `` README.md:12 `` | the setting is named wrong | anchor: greet 1"], ["1. fixed: the docs name it right"]);
+  await pr.commit("README.md", lines(3, "explain"));
+
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(stops);
+});
+
 test("a docs-only major whose location is a Markdown link, bold or in backticks buys no other round", async () => {
   for (const location of ["[README.md:12](README.md#L12)", "**README.md:12**", "`README.md`:12", "`` README.md:12 ``", "[`README.md:12`](README.md#L12)", "`` README.md ``:12", "[docs/(guide)/README.md:12](docs/(guide)/README.md#L12)", "**[README.md:12](README.md#L12)**"]) {
     const pr = await checkout();

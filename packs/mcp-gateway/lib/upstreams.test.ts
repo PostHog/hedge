@@ -146,6 +146,14 @@ test("an upstream that Fleet added before the rename becomes Hedge's and keeps i
   expect(await upstreamsRegistered(hub)).toBe(true);
 });
 
+test("keeps a server of the same name that Hedge did not add", async () => {
+  const theirs = { type: "streamable-http", url: "https://other.example.com/mcp" };
+  const { api, hub } = hubWith({ "notes.json": notes }, { servers: ["tickets", "calendar", "notes"], configs: { notes: theirs } });
+  await expect(registerUpstreams(hub)).rejects.toThrow("Keep the MCP gateway's notes server: Hedge did not add it. Remove it in the gateway's dashboard to use Notes.");
+  expect(api.configs.notes).toEqual(theirs);
+  expect(writes(api)).toEqual([]);
+});
+
 test("a declared file that is not an upstream names its path and what is wrong", async () => {
   const cases: Array<[unknown, string]> = [
     ["{", "is not JSON"],

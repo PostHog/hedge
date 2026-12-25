@@ -255,6 +255,13 @@ test("hedge cost report leaves a step across the night's drain gap unallocated",
   expect(daily.drainGaps).toEqual([]);
 });
 
+test("hedge cost report prices the review model gpt-6.1-sol at its own list price", async () => {
+  const home = await quotaHub([["codex", "codex-review", "thread-review"]], {
+    "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "codex-review", model: "gpt-6.1-sol", used: 2, resetsAt: newWeekEnds }],
+  }, everyFiveMinutes("00:00:00", 9));
+  expect((await reportOf(home)).unpriced).toEqual([]);
+});
+
 test("hedge cost report prices gpt-6.3-astra at its own list price and weights it above gpt-6.2-sol", async () => {
   const home = await quotaHub([["codex", "codex-init", "thread-init"], ["codex", "codex-astra", "thread-astra"], ["codex", "codex-sol", "thread-sol"]], {
     "2026-12-04T00:25:00Z": [{ time: "00:25:00", session: "codex-init", model: "gpt-6.2-sol", used: 1, resetsAt: newWeekEnds }],
