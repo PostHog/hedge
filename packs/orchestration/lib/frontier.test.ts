@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { runFrontier } from "./frontier.ts";
 import { fakeGitHub, fixtureFetchers, hedgeMachine, issueNode, runHedge, runPackCommand, type GitHubFixture } from "./testing.ts";
 import type { IssueNode } from "./wayfinder.ts";
+import { isolateGit } from "../../../src/testing/git.ts";
 
+isolateGit();
 const cleanups: string[] = [];
 afterEach(async () => {
   for (const directory of cleanups.splice(0)) await rm(directory, { recursive: true, force: true });

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test --parallel",
+    "test": "bun test --parallel=$(bun -p 'Math.min(8, require(\"os\").availableParallelism())')",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

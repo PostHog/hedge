@@ -30,6 +30,7 @@ const launcher = join(engineRoot, "hedge");
 const tag = "rust-v9.9.9";
 const realMv = Bun.which("mv") ?? "/bin/mv";
 const realReadlink = Bun.which("readlink") ?? "/bin/readlink";
+const realRm = Bun.which("rm", { PATH: "/usr/bin:/bin" }) ?? "/bin/rm";
 const realFlock = Bun.which("flock") ?? "/usr/bin/flock";
 
 function stub(bin: string, name: string, body: string, keep?: string) {
@@ -199,7 +200,7 @@ describe("install-codex.sh", () => {
     const lock = join(box.home, ".local/share/hedge/codex.lock");
     const held = (name: string) => `if ${realFlock} -n "${lock}" true; then echo "${name} free" >> "${log}"; else echo "${name} locked" >> "${log}"; fi`;
     stub(box.bin, "readlink", `${held("readlink")}\nexec ${realReadlink} "$@"`);
-    stub(box.bin, "rm", `${held("rm")}\nexec ${Bun.which("rm") ?? "/bin/rm"} "$@"`);
+    stub(box.bin, "rm", `${held("rm")}\nexec ${realRm} "$@"`);
     stub(box.bin, "curl", `${held("curl")}\nexec ${join(box.bin, "curl.real")} "$@"`, join(box.bin, "curl.real"));
     expect((await install(box)).code).toBe(0);
     const lines = box.calls().split("\n");

@@ -2,9 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnGit } from "../../../src/testing/git.ts";
+import { isolateGit, spawnGit } from "../../../src/testing/git.ts";
 import { mapTracker } from "./tracker.ts";
 
+isolateGit();
 const cleanups: string[] = [];
 afterEach(async () => {
   for (const directory of cleanups.splice(0)) await rm(directory, { recursive: true, force: true });
