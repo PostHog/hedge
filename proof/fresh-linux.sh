@@ -42,11 +42,11 @@ done
 
 work=$(mktemp -d /var/tmp/hedge-proof.XXXXXX)
 chmod 755 "$work"
-# Only the skeleton's own dotfiles: a CI runner's /etc/skel also holds hundreds of megabytes of toolchains, which
-# take most of a minute to copy and which a new user on a plain Linux machine does not have.
+# Every file of /etc/skel but none of its directories: on a CI runner those hold hundreds of megabytes of toolchains,
+# which take most of a minute to copy and which a new user on a plain Linux machine does not have.
 skel="$work/skel"
 mkdir "$skel"
-for file in .bash_logout .bashrc .profile; do [ ! -f "/etc/skel/$file" ] || cp "/etc/skel/$file" "$skel/"; done
+find /etc/skel -mindepth 1 -maxdepth 1 ! -type d -exec cp -P {} "$skel/" \;
 github="$work/github"
 fails="$work/fails"
 : >"$fails"
