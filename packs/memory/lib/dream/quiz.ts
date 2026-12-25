@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import { failureOf, type Ask } from "./analyze.ts";
-import { isIndex, memoryRootIn } from "./budget.ts";
-import { notesForModels, pool, writeWhole } from "./library.ts";
+import { isIndex } from "./budget.ts";
+import { memoryOnly, notesForModels, pool, writeWhole } from "./library.ts";
 
 type Question = { id: string; question: string; key: string; source: string; verified: string; repo?: string };
 type Picks = { picks: { n: number; files: string[] }[] };
@@ -26,7 +26,7 @@ export const pickPrompt = `You are a coding agent about to start on several unre
 note. For each numbered task, name the notes you would open before you act, by the exact path the index gives, joined
 to the folder of that index. Name at most ${mostFiles}, and none when no line matters to the task. Judge each task on its own.
 Return every number once.`;
-export const answerPrompt = `You are a coding agent. Notes from your shared memory come first, when you opened any. Answer the task question in at most
+export const answerPrompt = `You are a coding agent. The index of your shared memory comes first, then the notes you opened, if any. Answer the task question in at most
 90 words. Commit to one answer and say what you would do. You have no tools.`;
 export const gradePrompt = `You grade answers strictly against their keys. correct is true only when the main action and claim match the key. An answer
 that hedges between right and wrong, or does not answer, is false. Extra detail does not matter unless the key says that
@@ -86,7 +86,7 @@ async function sit(questions: Question[], root: string, dir: string, models: Qui
     }));
   })).flat();
   const answered = await pool(jobs, picked, async (item) => ({
-    ...item, ...(await models.answer(`${item.files.map((path) => `=== ${path} ===\n${notes.get(path)}\n\n`).join("")}Task: ${task(item.question)}`, dir)),
+    ...item, ...(await models.answer(`Index:\n${indexOf([item.question])}\n\n${item.files.map((path) => `=== ${path} ===\n${notes.get(path)}\n\n`).join("")}Task: ${task(item.question)}`, dir)),
   }));
   return (await pool(jobs, chunks(answered), async (group) => {
     const { grades } = await models.grade(numbered(group.map(({ question, answer }) => `Question: ${question.question}\nKey: ${question.key}\nAnswer: ${answer}`)), dir);
@@ -104,7 +104,7 @@ export async function quiz(checkout: string, io: QuizIo): Promise<{ code: number
   if (!existsSync(path)) return { code: 1, lines: [`No quiz: ${path} does not exist.`] };
   const questions = questionsIn(readFileSync(path, "utf8"));
   if (!questions.length) return { code: 1, lines: [`No quiz: ${path} holds no question.`] };
-  const root = memoryRootIn(checkout, io.subtree);
+  const root = memoryOnly(checkout, io.subtree);
   mkdirSync(io.state, { recursive: true, mode: 0o700 });
   const models = io.models();
   const history = join(io.state, "quiz.json");

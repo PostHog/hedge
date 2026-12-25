@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { symlinkSync } from "node:fs";
+import { rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { git, tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
@@ -176,4 +176,19 @@ test("a second run on the same day still compares with the earlier day, so a fai
   const first = await run();
   expect(first.out).toContain("Newly wrong, twice:\n- port:");
   expect(await run()).toEqual(first);
+});
+
+test("a fact that stands only in an index reaches the answering model", async () => {
+  const { home, run } = memory(lines({ ...port, question: "Which day?", key: "4417" }));
+  writeHome(home, { "repo/memory/MEMORY.md": "# Memory index\n\n- The answer is 4417.\n" });
+  expect((await run()).out).toBe("Memory quiz: 1 of 1 (100%) right.");
+});
+
+test("quiz stops when Git cannot name the repository", async () => {
+  const { home, asked, run } = memory(lines(port));
+  rmSync(join(home, "repo/.git"), { recursive: true });
+  const { code, out } = await run();
+  expect(code).toBe(1);
+  expect(out).toContain("cannot find the memory repository");
+  expect(asked.pick).toEqual([]);
 });

@@ -216,7 +216,8 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
   if (command === "quiz") {
     try {
       const top = await io.git(["-C", checkout, "rev-parse", "--show-toplevel"]);
-      const answer = await quiz(top.code === 0 && top.stdout.trim() ? top.stdout.trim() : checkout, { state, subtree: settingsOf(io.env)["memory.subtree"], now: io.now(), models: io.quizModels });
+      if (top.code !== 0) throw new Error(`cannot find the memory repository of ${checkout}: ${top.stderr.trim()}`);
+      const answer = await quiz(top.stdout.trim(), { state, subtree: settingsOf(io.env)["memory.subtree"], now: io.now(), models: io.quizModels });
       return io.print(answer.lines.join("\n")), answer.code;
     } catch (error) {
       return io.say(`Hedge dream: ${(error as Error).message}`), 1;
