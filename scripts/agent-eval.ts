@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { gradeSession } from "./agent-eval/grade.ts";
 import { copyHome, writeHome } from "./agent-eval/home.ts";
 import { hostRelay } from "./agent-eval/relay.ts";
-import { type Case, type Grade, readStream, refusals, type Run } from "./agent-eval/run.ts";
+import { type Case, type Grade, refusals } from "./agent-eval/run.ts";
 
 const here = join(import.meta.dir, "agent-eval");
 const image = "hedge-agent-eval";
@@ -75,6 +76,7 @@ async function main(args: string[]) {
   if (!built.success) throw new Error("docker could not build the image");
   const claude = Bun.which("claude");
   if (!claude) throw new UsageError("Claude Code is not installed");
+  const claudePath = realpathSync(claude);
   const scratch = mkdtempSync(join(tmpdir(), "agent-eval-run-"));
   const relay = hostRelay(join(scratch, "model.sock"), upstream, key);
   const template = join(scratch, "home");
@@ -85,21 +87,23 @@ async function main(args: string[]) {
     const home = join(log, "home");
     mkdirSync(join(log, "log"), { recursive: true });
     copyHome(template, home);
-    const mounts = [`${home}:/home/dev`, `${join(log, "log")}:/log`, `${here}:/eval:ro`, `${item.dir}:/case:ro`, `${options.hedge}:${options.hedge}:ro`, `${join(scratch, "model.sock")}:/run/eval/model.sock`, `${process.execPath}:/usr/local/bin/bun:ro`, `${Bun.spawnSync(["readlink", "-f", claude!]).stdout.toString().trim()}:/usr/local/bin/claude:ro`];
-    const child = Bun.spawn(["docker", "run", "--rm", "--init", "--network", "none", "--memory", "3g", "--user", `${process.getuid!()}:${process.getgid!()}`,
-      "-e", "HOME=/home/dev", "-e", `EVAL_MODEL=${options.model}`, "-e", `EVAL_EFFORT=${options.effort}`, "-e", "EVAL_TIMEOUT=600",
-      ...mounts.flatMap((mount) => ["-v", mount]), image, "bash", "/eval/enter.sh"], { stdout: "ignore", stderr: "pipe" });
-    const stderr = await new Response(child.stderr).text();
-    await child.exited;
-    const stream = join(log, "log/stream.jsonl");
-    const read = readStream(existsSync(stream) ? readFileSync(stream, "utf8") : "");
-    const evidence: Run = {
-      reply: read.reply, bash: read.bash, tools: read.tools,
-      file: (path) => existsSync(join(home, path)) ? readFileSync(join(home, path), "utf8") : "",
-    };
+    mkdirSync(join(log, "grade"));
+    const container = (mounts: string[], more: string[]) => Bun.spawn(["docker", "run", "--rm", "--init", "--network", "none", "--memory", "3g", "--user", `${process.getuid!()}:${process.getgid!()}`, "-e", "HOME=/home/dev",
+      ...[`${home}:/home/dev`, `${process.execPath}:/usr/local/bin/bun:ro`, ...mounts].flatMap((mount) => ["-v", mount]), ...more], { stdout: "ignore", stderr: "pipe" });
+    // The session sees its task and its world, never the grader.
+    const world = ["prompt.md", "setup.sh", "gh.json"].filter((name) => existsSync(join(item.dir, name))).map((name) => `${join(item.dir, name)}:/case/${name}:ro`);
+    const session = container([`${join(log, "log")}:/log`, ...world, ...["enter.sh", "relay.ts", "bin"].map((name) => `${join(here, name)}:/eval/${name}:ro`), `${options.hedge}:${options.hedge}:ro`, `${join(scratch, "model.sock")}:/run/eval/model.sock`, `${claudePath}:/usr/local/bin/claude:ro`],
+      ["-e", `EVAL_MODEL=${options.model}`, "-e", `EVAL_EFFORT=${options.effort}`, "-e", "EVAL_TIMEOUT=600", image, "bash", "/eval/enter.sh"]);
+    const stderr = await new Response(session.stderr).text();
+    await session.exited;
+    const grader = container([`${join(log, "log")}:/log:ro`, `${join(log, "grade")}:/grade`, `${here}:/eval:ro`, `${item.dir}:/case:ro`], [image, "timeout", "-k", "5", "60", "bun", "/eval/grade.ts", "/home/dev", "/log/stream.jsonl", "/case/grade.ts", "/grade/grade.json"]);
+    const graderError = await new Response(grader.stderr).text();
+    await grader.exited;
+    const graded = join(log, "grade/grade.json");
+    if (!existsSync(graded)) return { name: item.name, split: item.split, run, pass: false, why: "the grader wrote no answer", error: `the grader wrote no answer: ${graderError.slice(0, 200)}`, refused: [], cost: 0, turns: 0, seconds: 0 };
+    const { read, grade } = JSON.parse(readFileSync(graded, "utf8")) as Awaited<ReturnType<typeof gradeSession>>;
     const error = read.error && `${read.error} ${stderr.slice(0, 200)}`.trim();
-    const grade = error ? { pass: false, why: error } : await item.grade(evidence);
-    const result = { name: item.name, split: item.split, run, ...grade, ...error ? { error } : {}, refused: refusals(evidence), cost: read.cost, turns: read.turns, seconds: read.seconds, model: read.model };
+    const result = { name: item.name, split: item.split, run, ...grade, ...error ? { error } : {}, refused: refusals(read), cost: read.cost, turns: read.turns, seconds: read.seconds, model: read.model };
     console.error(`${error ? "?" : grade.pass ? "PASS" : "FAIL"} ${item.name} ${run}: ${grade.why}`);
     return result;
   }

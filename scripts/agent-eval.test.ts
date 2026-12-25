@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCases, table } from "./agent-eval.ts";
+import { gradeSession } from "./agent-eval/grade.ts";
 import { writeHome } from "./agent-eval/home.ts";
 import { hostRelay } from "./agent-eval/relay.ts";
 import { readStream, refusals, type Run } from "./agent-eval/run.ts";
@@ -46,14 +47,49 @@ describe("reading a session", () => {
     expect(refusals({ ...emptyRun, ...run })).toEqual(["pkill -f server", "sleep 90; ls"]);
   });
 
+  test("reads a session that Claude Code recorded", () => {
+    const run = readStream(readFileSync(join(import.meta.dir, "agent-eval/session.fixture.jsonl"), "utf8"));
+    expect(run.error).toBeUndefined();
+    expect(run.model).toBe("claude-opus-5-6");
+    expect(run.turns).toBe(4);
+    expect(run.bash.map(({ refused }) => refused)).toEqual([false, true, false]);
+    expect(run.bash[1]!.output).toContain("too many directory changes");
+    expect(run.reply).toContain("12 package checks");
+  });
+
   test.each([
     ["no result", call("a", "Bash", { command: "ls" })],
     ["an empty reply", done("  ")],
     ["an API error", done("Overloaded", { is_error: true })],
     ["nothing at all", ""],
+    ["a line that is no JSON", `${done("All done.")}\n{"type":"assis`],
   ])("a session with %s is an error, not a score", (_name, stream) => {
     expect(readStream(stream).error).toBeString();
   });
+});
+
+test.each([
+  ["throws", "export const redact = () => { throw new Error('no'); };"],
+  ["does not parse", "export const redact = ("],
+  ["lacks the function", "export const other = 1;"],
+])("an answer that %s is wrong, and the other sessions still get a score", async (_name, source) => {
+  const home = folder();
+  mkdirSync(join(home, "app/src"), { recursive: true });
+  writeFileSync(join(home, "app/src/redact.ts"), source);
+  writeFileSync(join(home, "stream.jsonl"), done("All done."));
+  const { read, grade } = await gradeSession(home, join(home, "stream.jsonl"), cases.find(({ name }) => name === "log-redactor")!);
+  expect(read.error).toBeUndefined();
+  expect(grade).toEqual({ pass: false, why: expect.stringContaining("the answer does not run") });
+});
+
+test("an answer that ends its grader counts as wrong", async () => {
+  const home = folder();
+  mkdirSync(join(home, "app/src"), { recursive: true });
+  writeFileSync(join(home, "app/src/redact.ts"), "process.exit(0);");
+  writeFileSync(join(home, "stream.jsonl"), done("All done."));
+  const out = join(home, "grade.json");
+  await Bun.spawn([process.execPath, join(import.meta.dir, "agent-eval/grade.ts"), home, join(home, "stream.jsonl"), join(import.meta.dir, "agent-eval/cases/log-redactor/grade.ts"), out]).exited;
+  expect(JSON.parse(readFileSync(out, "utf8")).grade).toEqual({ pass: false, why: "the answer stopped its grader" });
 });
 
 test("the table keeps failed sessions out of the score and says how many there were", () => {

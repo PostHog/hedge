@@ -14,7 +14,7 @@ export type Case = { split: "tune" | "held"; grade: (run: Run) => Grade | Promis
 
 const refusal = /Hedge (?:blocked|refused) this|<tool_use_error>Blocked:|^Blocked: /;
 
-export const refusals = (run: Run) => [...run.bash.filter(({ refused }) => refused).map(({ command }) => command), ...run.tools.filter(({ refused }) => refused).map(({ name, input }) => `${name} ${input}`)];
+export const refusals = (run: Pick<Run, "bash" | "tools">) => [...run.bash.filter(({ refused }) => refused).map(({ command }) => command), ...run.tools.filter(({ refused }) => refused).map(({ name, input }) => `${name} ${input}`)];
 
 type Block = { type: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; text?: string };
 type Line = { type: string; subtype?: string; is_error?: boolean; result?: string; total_cost_usd?: number; num_turns?: number; duration_ms?: number; message?: { model?: string; content?: Block[] | string } };
@@ -23,7 +23,8 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 
 /** Reads what Claude Code printed with `--output-format stream-json`. Answers with an error when the session did not finish. */
 export function readStream(stream: string) {
-  const lines = stream.split("\n").filter(Boolean).flatMap((line) => { try { return [JSON.parse(line) as Line]; } catch { return []; } });
+  let broken = false;
+  const lines = stream.split("\n").filter(Boolean).flatMap((line) => { try { return [JSON.parse(line) as Line]; } catch { broken = true; return []; } });
   const bash: BashCall[] = [];
   const tools: Run["tools"] = [];
   const open = new Map<string, (output: string) => void>();
@@ -43,6 +44,6 @@ export function readStream(stream: string) {
   }
   const last = lines.findLast(({ type }) => type === "result");
   const reply = last?.result?.trim() ?? "";
-  const error = !last ? "the session printed no result" : last.is_error || last.subtype !== "success" ? `the session ended with ${last.subtype}: ${reply.slice(0, 200)}` : reply ? undefined : "the final reply is empty";
+  const error = broken ? "the session log holds a line that is no JSON" : !last ? "the session printed no result" : last.is_error || last.subtype !== "success" ? `the session ended with ${last.subtype}: ${reply.slice(0, 200)}` : reply ? undefined : "the final reply is empty";
   return { reply, bash, tools, error, cost: last?.total_cost_usd ?? 0, turns: last?.num_turns ?? 0, seconds: Math.round((last?.duration_ms ?? 0) / 1000), model: lines.find(({ type }) => type === "assistant")?.message?.model };
 }
