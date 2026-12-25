@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "n=$(getconf _NPROCESSORS_ONLN); bun test --parallel=$((n > 8 ? 8 : n))",
+    "test": "bun test --parallel=$(bun -p 'Math.min(8, require(\"os\").availableParallelism())')",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
