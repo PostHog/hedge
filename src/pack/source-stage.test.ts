@@ -343,6 +343,38 @@ await quarantinedFetch("git@github.com:example/tools.git", undefined, ${JSON.str
     expect(readdirSync(quarantine)).toEqual([]);
   });
 
+  test("a SIGTERM that lands right after git is spawned still stops git and removes quarantine", async () => {
+    const root = temp.make();
+    const ready = join(root, "ready");
+    const aliveFifo = join(root, "alive");
+    expect(await Bun.spawn(["mkfifo", ready, aliveFifo]).exited).toBe(0);
+    const alive = Bun.spawn(["cat", aliveFifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const hanging = join(root, "hang-ssh");
+    writeFileSync(hanging, `#!/bin/sh\n(exec 3>"${aliveFifo}"; printf "ok\\n" > "${ready}"; exec sleep 10) &\nwait\n`, { mode: 0o755 });
+    const quarantine = join(root, "q");
+    const modulePath = join(import.meta.dir, "source-stage.ts");
+    // Reading the ready pipe blocks until git's helper runs, so the signal always finds a live git.
+    const script = `import { readFileSync } from "node:fs";
+import { quarantinedFetch } from ${JSON.stringify(modulePath)};
+const spawn = Bun.spawn;
+Bun.spawn = (argv, options) => {
+  const child = spawn(argv, options);
+  if (argv.includes("ls-remote")) {
+    readFileSync(${JSON.stringify(ready)});
+    process.kill(process.pid, "SIGTERM");
+  }
+  return child;
+};
+await quarantinedFetch("git@github.com:example/tools.git", undefined, ${JSON.stringify(quarantine)}, {
+  env: { PATH: process.env.PATH, HOME: ${JSON.stringify(root)}, GIT_SSH_COMMAND: ${JSON.stringify(hanging)}, GIT_SSH_VARIANT: "simple" },
+});`;
+    const runner = Bun.spawn([process.execPath, "-e", script], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    await runner.exited;
+    expect(runner.signalCode).toBe("SIGTERM");
+    expect(readdirSync(quarantine)).toEqual([]);
+    expect(await alive.exited).toBe(0);
+  });
+
   test("a git that cannot start leaves no signal handler behind", async () => {
     const root = temp.make();
     const events = ["SIGINT", "SIGTERM", "exit"];
