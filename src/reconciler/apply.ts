@@ -503,26 +503,7 @@ export async function humanStepsLeft(
     const results = await Promise.all(
       plan.human.map(async (step): Promise<{ step: Owned<HumanStep>; state: "ok" | "failing" | "unchecked" }> => {
         const command = engineCommand(step.probe, plan.engineRoot);
-        if (options.run) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            const deadline = options.sleep
-              ? options.sleep(limitMs).then(() => ({ timedOut: true as const }))
-              : new Promise<{ timedOut: true }>((resolve) => {
-                  timer = setTimeout(() => resolve({ timedOut: true }), limitMs);
-                });
-            const outcome = await Promise.race([
-              options.run(command).then((code) => ({ timedOut: false as const, code })),
-              deadline,
-            ]);
-            if (outcome.timedOut) return { step, state: "unchecked" };
-            return { step, state: outcome.code === 0 ? "ok" : "failing" };
-          } catch {
-            return { step, state: "failing" };
-          } finally {
-            if (timer !== undefined) clearTimeout(timer);
-          }
-        }
+        if (options.run) return { step, state: (await options.run(command).catch(() => 1)) === 0 ? "ok" : "failing" };
         if (!command.length) return { step, state: "failing" };
         const state = await new Promise<"ok" | "failing" | "unchecked">((resolve) => {
           let settled = false;

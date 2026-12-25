@@ -225,9 +225,7 @@ async function readBounded(stream: ReadableStream<Uint8Array>, maxBytes: number,
 type Launch = { argv: string[]; env: Record<string, string>; stdin: string };
 type Ran = { stdout: string; code: number | null } | Incomplete;
 
-const interruptReason = (sig: NodeJS.Signals, cleanupFailed: boolean) => cleanupFailed
-  ? `the audit was interrupted by ${sig}; could not remove the temporary audit directory`
-  : `the audit was interrupted by ${sig}`;
+const interruptReason = (sig: NodeJS.Signals) => `the audit was interrupted by ${sig}`;
 
 async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (settingsFile: string | undefined) => Launch, options: AuditOptions): Promise<Ran> {
   const limit = deadline(options);
@@ -235,7 +233,6 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
   const { timeoutMs, signal, dispose } = limit;
   let root: string | undefined;
   let interrupted: NodeJS.Signals | undefined;
-  let interruptCleanupFailed = false;
   let killChild = () => {};
   let resolveInterrupt = (_value: Incomplete) => {};
   const removeRootSync = () => {
@@ -252,14 +249,12 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
   const onSignal = (sig: NodeJS.Signals) => {
     interrupted = sig;
     killChild();
-    const cleaned = removeRootSync();
-    if (!cleaned) {
-      interruptCleanupFailed = true;
+    if (!removeRootSync()) {
       try { writeSync(2, "hedge source-audit: could not remove the temporary audit directory on interruption\n"); } catch {}
     }
     process.off("SIGINT", onSigint);
     process.off("SIGTERM", onSigterm);
-    resolveInterrupt({ incomplete: interruptReason(sig, !cleaned) });
+    resolveInterrupt({ incomplete: interruptReason(sig) });
     if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
   };
   const onSigint = () => onSignal("SIGINT");
@@ -314,15 +309,12 @@ async function runInPrivateRoot(env: Env, settings: ClaudeSettings, launch: (set
     dispose();
   }
   try {
-    if (root) {
-      if (!removeRootSync()) return { incomplete: "could not remove the temporary audit directory" };
-      interruptCleanupFailed = false;
-    }
+    if (!removeRootSync()) return { incomplete: "could not remove the temporary audit directory" };
   } finally {
     process.off("SIGINT", onSigint);
     process.off("SIGTERM", onSigterm);
   }
-  return interrupted ? { incomplete: interruptReason(interrupted, interruptCleanupFailed) } : result;
+  return interrupted ? { incomplete: interruptReason(interrupted) } : result;
 }
 
 function jsonRecord(line: string): Record<string, unknown> | undefined {

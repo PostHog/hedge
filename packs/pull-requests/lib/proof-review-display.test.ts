@@ -16,7 +16,7 @@ FINDINGS:
 COVERED: src/a.ts, src/c.ts
 `;
 
-test("each answer hedge proof respond takes counts for the finding it numbers, a finding without a file included", async () => {
+test("each answer hedge proof respond belongs to the finding it numbers, a finding without a file included", async () => {
   const pr = await checkout();
   const head = await pr.commit("feature.txt", "greet new members\n");
   await pr.hedge("review-start", "--scope", "full");
@@ -26,7 +26,6 @@ test("each answer hedge proof respond takes counts for the finding it numbers, a
   expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
 
   const [round] = reviewDisplay(await reviewRecords(pr.home, { repository: "example/product", pr: 42, commit: head }));
-  expect(round!.counts).toEqual({ findings: 3, fixed: 2, rejected: 1, unknown: 0 });
   expect(round!.findings.map(({ text, answer }) => [text, answer?.verdict])).toEqual([
     ["- **high**, `src/a.ts:1`: A drops the row.", "fixed"],
     ["- **low**: the name B is unclear.", "rejected"],
@@ -35,18 +34,14 @@ test("each answer hedge proof respond takes counts for the finding it numbers, a
   expect(round!.other).toBeUndefined();
 });
 
-test("an answer that is not a numbered fixed or rejected item shows as written and counts as unknown", () => {
+test("an answer that is not a numbered fixed or rejected item shows as written", () => {
   const commit = "a".repeat(40);
   const rounds = reviewDisplay([
     { label: "round 1", directory: "round-1", commit, reviewer: "gpt-6.1-sol", capturedBy: "hedge", findings: lensFindings.replace("A drops the row.", "A drops the row.\n  It happens on every save."), responses: "1. fixed in 1a2b3c4: the row is kept\n\n   and a test reads it back\n  4. rejected: an indented answer past the last finding\n- 3: rejected, retries are capped upstream\n  3. fixed: a second answer to the same finding\nWill handle B later.\n  B needs a rename first.\n4. fixed: an answer past the last finding\n0. rejected: an answer before the first\n" },
     { label: "final read 1", directory: "final-1", commit, reviewer: undefined, capturedBy: "author", findings: "The whole design leaks a token.", responses: undefined },
     { label: "round 2", directory: "round-2", commit, reviewer: undefined, capturedBy: "hedge", findings: "No findings.", responses: undefined },
   ]);
-  expect(rounds.map(({ label, counts }) => [label, counts])).toEqual([
-    ["round 1", { findings: 3, fixed: 1, rejected: 1, unknown: 1 }],
-    ["final read 1", { findings: 1, fixed: 0, rejected: 0, unknown: 1 }],
-    ["round 2", { findings: 0, fixed: 0, rejected: 0, unknown: 0 }],
-  ]);
+  expect(rounds.map(({ label, findings }) => [label, findings.length])).toEqual([["round 1", 3], ["final read 1", 1], ["round 2", 0]]);
   expect(rounds[0]!.findings[0]).toEqual({ text: "- **high**, `src/a.ts:1`: A drops the row.\nIt happens on every save.", answer: { verdict: "fixed", text: "1. fixed in 1a2b3c4: the row is kept\nand a test reads it back" } });
   expect(rounds[0]!.findings[1]!.answer).toBeUndefined();
   expect(rounds[0]!.findings[2]!.answer).toEqual({ verdict: "rejected", text: "- 3: rejected, retries are capped upstream" });
