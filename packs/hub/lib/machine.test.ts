@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { hubCallLimitMs, peerMachine, peersOf, profileDevboxes, quote, readBoxSettings, remoteHedge, shellLimitMs, shellsWith, thisMachine } from "./machine.ts";
+import { hubCallLimitMs, peerMachine, peerSsh, peersOf, profileDevboxes, quote, readBoxSettings, remoteHedge, requireHub, shellLimitMs, shellsWith, thisMachine } from "./machine.ts";
 import { captureWith, type Capture, type Timer } from "./process.ts";
 import { appeared } from "./testing.ts";
 import { fakeSsh, type Host } from "../../../src/testing/ssh.ts";
@@ -30,6 +30,11 @@ test("box settings come from the hub.* settings, with the kept folders split on 
 test("every peer is the hub plus the profile's devboxes, without this machine and without repeats", () => {
   expect(peersOf("my-hub", ["devbox-1", "devbox-2", "my-hub"], "devbox-1")).toEqual(["my-hub", "devbox-2"]);
   expect(peersOf("my-hub", ["devbox-1"], "my-hub")).toEqual(["devbox-1"]);
+});
+
+test("a hub-only command refuses on a machine that is not the hub and says how to fix it", () => {
+  expect(() => requireHub(homeWithMachine({ schema: 1, role: "devbox" }), "sweep")).toThrow("hedge box sweep runs only on the hub. This machine's role is devbox. Run hedge hub here on the hub");
+  expect(() => requireHub(homeWithMachine({ schema: 1, role: "hub" }), "sweep")).not.toThrow();
 });
 
 test("peers and nightly grants cover the devboxes in the profile and those hedge devbox add saved in machine.json, once each", () => {
@@ -73,6 +78,10 @@ test("a box in the devbox list is never a peer, whether the profile or the machi
   const here = peerMachine({ HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "my-hub" }), HEDGE_PROFILE_DIR: profile }, home, "devbox-4");
   expect(here.devboxes).toEqual(["devbox-2", "box-lane", "box-saved"]);
   expect(here.peers).toEqual(["my-hub", "devbox-2"]);
+});
+
+test("every SSH command to a peer turns agent forwarding off, whatever the person's own SSH config says", () => {
+  expect(peerSsh("box-1", "echo hi")).toEqual(["ssh", "-o", "BatchMode=yes", "-o", "ForwardAgent=no", "-o", "ConnectTimeout=10", "box-1", "bash -lc 'echo hi'"]);
 });
 
 test("the hub never lists itself as a peer when its SSH alias differs from its host name, and a devbox leaves out the name its machine file records", () => {

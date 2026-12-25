@@ -52,6 +52,16 @@ test("an operation that holds a box's lock in one process makes an operation in 
   expect(ran).toEqual(["waiting", "ran after the holder ended with 0"]);
 });
 
+test("a crashed operation lets go of its lock by dying, so the next operation on the box runs", async () => {
+  const home = temp.make("hedge-lock-");
+  const holder = holderIn(home, "box-a");
+  await holder.ready;
+  await expect(withBoxLock(home, "box-a", { waitMs: 0 }, async () => 1)).rejects.toBeInstanceOf(LockBusy);
+  holder.child.kill("SIGKILL");
+  expect(await holder.child.exited).not.toBe(0);
+  expect(await withBoxLock(home, "box-a", { waitMs: 0 }, async () => "ran")).toBe("ran");
+});
+
 function stub(dir: string, name: string, script: string): string {
   writeFileSync(join(dir, name), `#!/bin/sh\n${script}\n`);
   chmodSync(join(dir, name), 0o755);

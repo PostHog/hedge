@@ -462,6 +462,13 @@ describe("T3 adapter with a running server", () => {
     expect(server.calls.find((call) => call.tag === "server.updateSettings")?.payload).toEqual({ patch: { storageCleanup: { logsAfterDays: 14, worktreeOnMerge: true } } });
   });
 
+  test("reports a key T3 did not take", async () => {
+    const home = temp.make("home-");
+    const { adapter } = setup({ ignorePatch: true });
+    const report = await apply(plan("linux", base.slice(0, 1)), { home, adapters: [adapter] });
+    expect(report.findings).toContainEqual({ id: "t3:settings", pack: "engine", say: "T3 Code did not take defaultThreadEnvMode. Run hedge apply again; if it stays, set it in T3 Code's settings.", repair: "apply" });
+  });
+
   test("adds a ~/ project once, under the user's home", async () => {
     const home = temp.make("home-");
     const { commands, adapter } = setup();
@@ -470,6 +477,14 @@ describe("T3 adapter with a running server", () => {
     const again = await apply(plan("linux", [], [job]), { home, adapters: [adapter] });
     expect(commands.calls.filter((line) => line.startsWith("t3 project add"))).toEqual([`t3 project add ${home}/code`]);
     expect(again.actions).toEqual([]);
+  });
+
+  test("adds each task project once with t3 project add", async () => {
+    const home = temp.make("home-");
+    const { commands, adapter } = setup();
+    await apply(plan("linux", [], [loop]), { home, adapters: [adapter] });
+    await apply(plan("linux", [], [loop]), { home, adapters: [adapter] });
+    expect(commands.calls.filter((line) => line.startsWith("t3 project add"))).toEqual([`t3 project add ${project}`]);
   });
 
   test("hands the Jobs adapter a task client once the server answers", async () => {
@@ -1279,6 +1294,16 @@ describe("T3 tasks client", () => {
     expect(stored.workspaceStrategy).toEqual({ type: "worktree", baseRef: "origin/main", startFromOrigin: true });
     server.state.tasks.set(stored.id, { ...stored, workspaceStrategy: { type: "worktree", baseRef: "feature/old", startFromOrigin: false } });
     expect((await client.list())[0]).not.toEqual(wantedTask);
+  });
+
+  test("finds a project given as ~/ under the user's home", async () => {
+    const home = temp.make("home-");
+    const server = fakeServer({ projects: [join(home, "code")] });
+    const { run } = runner(server);
+    const job = { ...loop, task: { ...loop.task!, project: "~/code" } };
+    const client = t3Tasks(server.server, home, { plan: plan("linux", [], [job]), run });
+    await client.upsert({ ...wantedTask, project: "~/code" });
+    expect(await client.list()).toEqual([{ ...wantedTask, project: "~/code" }]);
   });
 
   test("bases a worktree on the remote branch that exists when origin/HEAD is missing", async () => {

@@ -288,6 +288,14 @@ test("a paused subscription keeps its pool, because the proxy lists no models fo
   expect(lines).toContain("Codex subscription 5: could not change its pool: The CLI proxy management API auth-files/fields returned 404.");
 });
 
+test("a dry run reads usage and logs the ranking, but writes nothing", async () => {
+  const { fetch, calls } = managementApi();
+  const lines: string[] = [];
+  await balance({ fetch, managementKey, now, dryRun: true, log: (line) => lines.push(line) });
+  expect(calls.filter((call) => call.method !== "GET" && call.path !== "api-call")).toEqual([]);
+  expect(lines).toContain("Claude subscription 3: priority 0, 7d 100% resets in 2d 0h, 5h unknown");
+});
+
 test("a balanced pool with fill-first routing changes nothing and logs nothing", async () => {
   const files = [{ name: "a.json", provider: "claude", auth_index: "1", priority: 1 }, { name: "b.json", provider: "claude", auth_index: "2", priority: 2 }];
   const { fetch, calls } = managementApi({ strategy: "fill-first", files });

@@ -46,10 +46,18 @@ const sizes: Array<[number, string]> = [
 const duOutput = sizes.map(([gigabytes, path]) => `${gigabytes * 1024 * 1024}\t${path ? `${home}/${path}` : home}`).join("\n");
 
 test("the cleaners are the base pack's plain hedge prune, the T3 boot log trim, then the pnpm, uv and Go cache cleaners, in this order, and never hedge prune --auto, T3's storage cleanup, Bun's cache, or docker", async () => {
+  expect(sweepCleaners(home, {}).map((cleaner) => ("argv" in cleaner ? cleaner.argv : ["trim", cleaner.trim.path]))).toEqual([
+    ["sh", launcher, "prune"],
+    ["trim", bootLog],
+    ["pnpm", "store", "prune"],
+    ["uv", "cache", "prune"],
+    ["go", "clean", "-cache"],
+  ]);
   expect((sweepCleaners(home, { HEDGE_ENGINE_DIR: "/opt/engine" })[0] as { argv: string[] }).argv).toEqual(["sh", "/opt/engine/hedge", "prune"]);
   const run = sweep();
   expect(await diskSweep(run.options)).toBe(0);
   expect(run.ran).toEqual([`sh ${launcher} prune`, `trim ${bootLog} 100M 20M`, "pnpm store prune", "uv cache prune", "go clean -cache", `du -x -k -d 2 ${home}`]);
+  expect(run.ran.some((line) => /--auto|docker|bun|runStorageCleanup|nix|cargo/.test(line))).toBe(false);
 });
 
 test("the base pack runs the sweep's prune arguments as a plain prune, without the --auto pass that collects Nix garbage and removes Cargo, uv and old T3 files", () => {

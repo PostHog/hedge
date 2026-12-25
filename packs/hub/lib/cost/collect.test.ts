@@ -18,12 +18,13 @@ const firstIndex = authIndex("01234567", "89abcdef");
 const secondIndex = authIndex("fedcba98", "76543210");
 const fixture: QueueItem[] = queueFixture.map((record, index) => ({ ...record, auth_index: [firstIndex, secondIndex][index] }));
 
-function fakeQueue(records: QueueItem[]) {
+function fakeQueue(records: QueueItem[], { failWith }: { failWith?: number } = {}) {
   const queue = [...records];
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${managementKey}`) return new Response("no", { status: 401 });
     if ((init?.method ?? "GET") !== "GET" || url.origin !== "http://127.0.0.1:8317" || url.pathname !== "/v0/management/usage-queue") return new Response("missing", { status: 404 });
+    if (failWith) return new Response("broken", { status: failWith });
     const asked = (url.searchParams.get("count") ?? "").trim();
     const count = asked === "" ? 1 : /^[+-]?\d+$/.test(asked) && BigInt(asked) < 2n ** 63n ? Number(asked) : 0;
     if (count <= 0) return Response.json({ error: "count must be a positive integer" }, { status: 400 });
@@ -124,6 +125,13 @@ test("a drain that fails after a full page keeps that page, writes a failed row 
   expect(lines.join("\n")).toContain("returned 500");
   expect(rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"))).toHaveLength(500);
   expect(rowsOf(join(costDir(home), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 500 }]);
+});
+
+test("a drain that fails at once writes no request rows", async () => {
+  const home = hub();
+  expect((await collect(home, fakeQueue(fixture, { failWith: 500 }).fetch)).code).toBe(1);
+  expect(readdirSync(join(costDir(home), "requests"))).toEqual([]);
+  expect(rowsOf(join(costDir(home), "drains.jsonl"))).toEqual([{ at: now, state: "started" }, { at: now, state: "failed", count: 0 }]);
 });
 
 test("14 request days stay, today included; older days are removed, also when the proxy key is gone", async () => {

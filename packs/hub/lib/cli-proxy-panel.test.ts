@@ -181,6 +181,17 @@ test("the doctor fails on any plugin in the plugins folder that Hedge did not pi
   expect(await cliProxy("doctor", hub({ home }).machine)).toBe(0);
 });
 
+test("turning the panel off removes only the pinned plugin and names the plugins Hedge did not install", async () => {
+  const { machine, home } = hub({ panel });
+  await cliProxy("install", machine);
+  const other = join(dataDir(home), "plugins/other.so");
+  writeFileSync(other, "someone else's plugin");
+  const off = hub({ home });
+  expect(await cliProxy("install", off.machine)).toBe(0);
+  expect([existsSync(files(home).plugin), readFileSync(other, "utf8")]).toEqual([false, "someone else's plugin"]);
+  expect(off.printed).toContain(`Kept plugins Hedge did not install: ${other}. Remove them: hedge cli-proxy doctor fails while they are there.`);
+});
+
 test("the route check on the hub fails, for Claude Code and Codex, while doctor finds the proxy unsafe, and passes with Hedge's own panel files", async () => {
   const { machine, home } = hub({ panel, plan: "both" });
   await cliProxy("install", machine);

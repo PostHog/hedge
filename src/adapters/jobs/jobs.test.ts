@@ -785,6 +785,17 @@ WantedBy=default.target
     expect(existsSync(unitPath(home))).toBe(false);
   });
 
+  test("keeps a service while a pack source cannot be fetched", async () => {
+    const home = temp.make("home-");
+    const linux = systemd();
+    await apply(plan("linux", [trigger]), { home, adapters: [linux.adapter] });
+    const offline = { ...plan("linux", []), packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "team", source: "", ref: "", available: false, reason: "not found; unreachable sources: team" }] };
+    const before = linux.calls.length;
+    await apply(offline, { home, adapters: [linux.adapter] });
+    expect(existsSync(unitPath(home))).toBe(true);
+    expect(changes(linux.calls.slice(before))).toEqual([]);
+  });
+
   test("keeps a service that leaves the plan only because a source cannot be fetched", async () => {
     const home = temp.make("home-");
     const linux = systemd();

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { lostCode, signInLost } from "./sign-in-lost.ts";
+import { slack } from "./apps.ts";
+import { lostCode, reAuthLine, signInLost } from "./sign-in-lost.ts";
 
 test("the auth errors of a dead sign-in count as lost, and other failures do not", () => {
   for (const text of ['HTTP 401: {"code":"token_revoked"}', '{"ok":false,"error":"invalid_auth"}', "not_authed", "account_inactive", "refresh_token_reused", "invalid_grant"]) expect(signInLost(text)).toBe(true);
@@ -14,4 +15,8 @@ test("a payload nested past any real error's depth is read only that deep, so it
   let nested: unknown = "token_revoked";
   for (let level = 0; level < 100_000; level++) nested = { inner: nested };
   expect(signInLost(["HTTP 401 token_revoked", nested])).toBe(true);
+});
+
+test("the re-auth line names the one step that signs the app in again", () => {
+  expect(reAuthLine(slack)).toBe("Slack needs re-auth: on the hub, run: hedge mcp-gateway sign-in slack. When calls still fail after it, reconnect Slack in ChatGPT, Settings, Apps.");
 });

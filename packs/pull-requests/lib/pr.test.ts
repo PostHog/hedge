@@ -175,6 +175,12 @@ test("a 👍 from the viewer on the latest comment answers a thread, and human t
   expect(box.calls()[0]).toContain("reactionGroups { content viewerHasReacted }");
 });
 
+test("one human thread that waits is named in the singular", () => {
+  const box = sandbox();
+  box.reply("threads", threads("me", [thread("H4", "src/a.ts", 1, [comment(user("reviewer"), "https://example.test/h4")])]));
+  expect(box.run("bot-threads", "--repo", "acme/widgets", "--pr", "12").out).toEndWith("\n1 human thread waits on me: react 👍 to a fix, or draft the reply for me to post.");
+});
+
 test("--fixed resolves each named bot thread once without a reply, and never a thread a person opened or one it cannot find", () => {
   const box = sandbox();
   box.reply("threads", threads("me", [
@@ -387,6 +393,13 @@ test("review exits 1 when the bot reviewed another commit than the PR's head, an
   expect(box.run("review", "--repo", "acme/widgets", "--pr", "12")).toEqual({ code: 1, out: `bot says hi\nThe review bot reviewed ${head1}, not the head ${head2} it was asked about.`, err: "" });
   box.reviewBot(0);
   expect(box.run("review", "--repo", "acme/widgets", "--pr", "12")).toEqual({ code: 0, out: `bot says hi\nThe review bot handler exited 0 without a result, so no review of ${head2} is known.`, err: "" });
+});
+
+test("a stamp reads no PR", () => {
+  const box = sandbox();
+  box.reviewBot(0);
+  box.run("stamp", "--repo", "acme/widgets", "--pr", "12");
+  expect(box.calls()).toEqual([]);
 });
 
 test("stamp hands its parsed arguments to the review-bot handler", () => {

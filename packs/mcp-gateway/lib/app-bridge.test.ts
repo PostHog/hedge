@@ -224,6 +224,12 @@ for (const [runtime, command] of Object.entries(runtimes)) describe.skipIf(!node
     expect((await bridge.request("tools/call", { name: "slack_read_thread", arguments: { channel_id: "C1", message_ts: "1.2" } })).result.content).toEqual([{ type: "text", text: "slack.slack_read_thread done" }]);
   });
 
+  test("a revoked sign-in that fails the tool list, as when the gateway starts, reaches the gateway as the re-auth step", async () => {
+    const bridge = upstream("", { FAKE_CODEX_LIST_REVOKED: "1" });
+    await bridge.initialize();
+    expect((await bridge.request("tools/list")).error!.message).toStartWith("Slack needs re-auth: on the hub, run: hedge mcp-gateway sign-in slack.");
+  });
+
   test("a tool list whose only auth code is in the app's tools error names that code as the cause", async () => {
     const bridge = upstream("", { FAKE_CODEX_LIST_TOOLS_ERROR: "1" });
     await bridge.initialize();
