@@ -37,12 +37,14 @@ function memory(bank: string) {
     answer: async (input) => (asked.answer.push(input), { answer: /4417|--keep-order/.exec(input)?.[0] ?? "I do not know." }),
     grade: async (input) => (asked.grade.push(input), { grades: [...input.matchAll(/^(\d+)\. Question: .*\nKey: (.*)\nAnswer: (.*)$/gm)].map(([, n, key, answer]) => ({ n: Number(n), correct: key === answer, reason: `said ${answer}` })) }),
   };
+  let days = 0;
+  const later = (count: number) => { days += count; };
   const run = async (...args: string[]) => {
-    const { io, printed, said } = quietIo(home, { git: realGit, env: { ...envOf(home) }, quizModels: () => models });
+    const { io, printed, said } = quietIo(home, { git: realGit, now: () => dreamNow + days * 86_400_000, env: { ...envOf(home) }, quizModels: () => models });
     const code = await dreamCommand(["quiz", ...(args.length ? args : [join(home, "repo")])], io);
     return { code, out: [...printed, ...said].join("\n") };
   };
-  return { home, write, asked, opens, models, run };
+  return { home, later, write, asked, opens, models, run };
 }
 
 test("quiz answers each question from the notes that its own pick opened, with the repository's index at hand", async () => {
@@ -70,8 +72,9 @@ test("a picked path outside the memory, an index, and the sixth file are not ope
 });
 
 test("a question that was right last time and is wrong twice now is named as newly wrong, apart from the old ones", async () => {
-  const { opens, run } = memory(lines(port, flag, { ...port, id: "never", key: "9" }));
+  const { opens, later, run } = memory(lines(port, flag, { ...port, id: "never", key: "9" }));
   expect((await run()).out).toContain("Also wrong:\n- never: said 4417");
+  later(7);
   opens["(in the repository app) Which flag?"] = [];
   const { out } = await run();
   expect(out).toStartWith("Memory quiz: 1 of 3 (33%) right. The same 3 questions on 2026-11-05: 2 of 3 (67%), now 1 of 3 (33%).");
@@ -79,8 +82,9 @@ test("a question that was right last time and is wrong twice now is named as new
 });
 
 test("a question that is right on the second try is not named as newly wrong, and the score keeps the first try", async () => {
-  const { models, run } = memory(lines(port));
+  const { models, later, run } = memory(lines(port));
   await run();
+  later(7);
   const { answer } = models;
   let tries = 0;
   models.answer = async (input, cwd) => (tries++ ? answer(input, cwd) : { answer: "80" });
@@ -97,8 +101,9 @@ test("quiz names the keys that nobody checked for 30 days", async () => {
 });
 
 test("a model that fails or leaves out a question gives no score, and the next run compares with the last full one", async () => {
-  const { models, run } = memory(lines(port));
+  const { models, later, run } = memory(lines(port));
   await run();
+  later(7);
   const { grade } = models;
   models.grade = async () => ({ grades: [] });
   expect(await run()).toEqual({ code: 1, out: "The quiz did not finish: the grade did not name each question once. Run it again." });
@@ -137,8 +142,9 @@ test("the answering model learns which repository the question is about", async 
 });
 
 test("a question with a corrected key has no earlier answer to compare with", async () => {
-  const { write, run } = memory(lines(port));
+  const { write, later, run } = memory(lines(port));
   await run();
+  later(7);
   write(lines({ ...port, key: "80" }));
   expect((await run()).out).toBe("Memory quiz: 0 of 1 (0%) right.\nAlso wrong:\n- port: said 4417 Opened: port.md. Source: server.ts:3");
 });
@@ -147,4 +153,27 @@ test("two grades for one question give no score", async () => {
   const { models, run } = memory(lines(port));
   models.grade = async () => ({ grades: [{ n: 0, correct: false, reason: "" }, { n: 0, correct: true, reason: "" }] });
   expect((await run()).code).toBe(1);
+});
+
+test("a question lost after one unlucky first try is still newly wrong a week later", async () => {
+  const { models, opens, later, run } = memory(lines(port));
+  await run();
+  later(7);
+  const { answer } = models;
+  let tries = 0;
+  models.answer = async (input, cwd) => (tries++ ? answer(input, cwd) : { answer: "80" });
+  await run();
+  later(7);
+  opens["Which port?"] = [];
+  expect((await run()).out).toContain("Newly wrong, twice:\n- port:");
+});
+
+test("a second run on the same day still compares with the earlier day, so a failed repair stays newly wrong", async () => {
+  const { opens, later, run } = memory(lines(port));
+  await run();
+  later(7);
+  opens["Which port?"] = [];
+  const first = await run();
+  expect(first.out).toContain("Newly wrong, twice:\n- port:");
+  expect(await run()).toEqual(first);
 });

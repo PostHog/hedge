@@ -172,7 +172,8 @@ the person reviews change by change and merges.
 
 9. **Report.** Write `dreams/<date>.md` with the body below and commit it
    last. Run `hedge dream check <worktree>` once more, and push only when it
-   exits 0. Then push the branch and open a draft PR on the memory repo titled
+   exits 0 and `git diff --stat origin/main...HEAD -- evals/memory-quiz.jsonl`
+   prints nothing. Then push the branch and open a draft PR on the memory repo titled
    `Dream <date>` with the same body:
    `gh pr create --draft --repo <memory.repo> --head dream/<date> --title "Dream <date>" --body-file dreams/<date>.md`.
    When no step made a change, open nothing. Number the changes in commit

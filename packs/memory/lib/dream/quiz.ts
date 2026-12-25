@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import { failureOf, type Ask } from "./analyze.ts";
 import { isIndex, memoryRootIn } from "./budget.ts";
-import { notesForModels, pool } from "./library.ts";
+import { notesForModels, pool, writeWhole } from "./library.ts";
 
 type Question = { id: string; question: string; key: string; source: string; verified: string; repo?: string };
 type Picks = { picks: { n: number; files: string[] }[] };
@@ -11,7 +11,8 @@ type Grades = { grades: { n: number; correct: boolean; reason: string }[] };
 export type QuizModels = { pick: Ask<Picks>; answer: Ask<{ answer: string }>; grade: Ask<Grades> };
 export type QuizIo = { state: string; subtree: unknown; now: number; models(): QuizModels };
 type Result = { question: Question; files: string[]; correct: boolean; reason: string };
-type Run = { at: string; correct: Record<string, boolean> };
+// correct is the first try, which the score counts. known also holds a question that only the second try got right.
+type Run = { at: string; correct: Record<string, boolean>; known: string[] };
 
 export const quizFile = "evals/memory-quiz.jsonl";
 const jobs = 8;
@@ -108,17 +109,24 @@ export async function quiz(checkout: string, io: QuizIo): Promise<{ code: number
   const models = io.models();
   const history = join(io.state, "quiz.json");
   const runs = readRuns(history);
-  const last = runs.at(-1);
+  const today = new Date(io.now).toISOString();
+  const earlier = runs.filter(({ at }) => at.slice(0, 10) < today.slice(0, 10));
+  const last = earlier.at(-1);
+  const known = new Set(last?.known);
   let results: Result[];
   let again: Result[];
   try {
     results = await sit(questions, root, io.state, models);
-    again = await sit(results.filter(({ question, correct }) => !correct && last?.correct[printOf(question)]).map(({ question }) => question), root, io.state, models);
+    again = await sit(results.filter(({ question, correct }) => !correct && known.has(printOf(question))).map(({ question }) => question), root, io.state, models);
   } catch (error) {
     return { code: 1, lines: [`The quiz did not finish: ${failureOf(error)}. Run it again.`] };
   }
   const right = results.filter(({ correct }) => correct).length;
-  writeFileSync(history, JSON.stringify([...runs, { at: new Date(io.now).toISOString(), correct: Object.fromEntries(results.map(({ question, correct }) => [printOf(question), correct])) }].slice(-keptRuns)), { mode: 0o600 });
+  const second = new Set(again.filter(({ correct }) => correct).map(({ question }) => question.id));
+  writeWhole(history, [...earlier, {
+    at: today, correct: Object.fromEntries(results.map(({ question, correct }) => [printOf(question), correct])),
+    known: results.filter(({ question, correct }) => correct || second.has(question.id)).map(({ question }) => printOf(question)),
+  }].slice(-keptRuns));
   const fell = new Set(again.filter(({ correct }) => !correct).map(({ question }) => question.id));
   const shared = last ? results.filter(({ question }) => printOf(question) in last.correct) : [];
   const line = ({ question, files, reason }: Result) => `- ${question.id}: ${reason.replace(/\s+/g, " ").trim()} Opened: ${files.join(", ") || "nothing"}. Source: ${question.source}`;
