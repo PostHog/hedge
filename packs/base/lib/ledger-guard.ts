@@ -38,14 +38,14 @@ export const commandReason = `Hedge blocked this command: ${ledgerWriters}. Run 
 export const editReason = `Hedge blocked this edit: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const unreadableReason = `Hedge blocked this call: the ledger guard could not read this call, because the hook input is not a tool call it knows. Stop and ask ${machinePerson}.`;
 export const unseenPatchReason = `Hedge blocked this patch: the ledger guard cannot see which files it changes. Stop and ask ${machinePerson}.`;
-class TooManyFolders extends Error {
+class LoopOverFolders extends Error {
   override message = "too many directory changes";
 }
 // The guard reads a folder that is written out in full, so this text names only that form.
 const writeFoldersOut = "It cannot tell where a `cd` that a loop repeats ends up. Write each folder out by name instead of using a loop or a variable, "
-  + "such as `(cd packages/api && ./check); (cd packages/web && ./check)`, with at most 20 folders in one command. ";
+  + "such as `(cd packages/api && ./check); (cd packages/web && ./check)`, with at most 20 folders in one command. Keep what the loop does when a folder fails. ";
 export const uncheckedReason = (error: unknown) => `Hedge blocked this command: the ledger guard could not read it (${error instanceof Error ? error.message : String(error)}). `
-  + (error instanceof TooManyFolders ? `${writeFoldersOut}If that is refused too, stop and report this to ${machinePerson}.` : `Stop and report this to ${machinePerson}.`);
+  + (error instanceof LoopOverFolders ? `${writeFoldersOut}If that is refused too, stop and report this to ${machinePerson}.` : `Stop and report this to ${machinePerson}.`);
 
 const ledgerAppendCall = "--ledger-append";
 const namesLedger = (word: string) =>
@@ -1180,9 +1180,10 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   const dirTargets = globDirTargets(home, state).map((dir) => ({ dir, path: toTargetPath(dir) }));
   const startDirs = [...new Set([resolve(cwd), resolvedPath(cwd, state)])];
   const seenDirs = new Set<string>(startDirs);
+  const tooManyDirs = () => commands.some(({ name, inLoop }) => inLoop && /^(?:cd|pushd|popd)$/.test(basename(name))) ? new LoopOverFolders() : new Error("too many directory changes");
   const noteDir = (target: Set<string>, dir: string) => {
     if (!seenDirs.has(dir)) {
-      if (seenDirs.size >= maxTrackedDirs) throw new TooManyFolders();
+      if (seenDirs.size >= maxTrackedDirs) throw tooManyDirs();
       seenDirs.add(dir);
     }
     const had = target.has(dir);
@@ -1411,7 +1412,7 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   };
   for (let pass = 0; pass <= maxTrackedDirs; pass++) {
     if (!propagate()) break;
-    if (pass === maxTrackedDirs) throw new TooManyFolders();
+    if (pass === maxTrackedDirs) throw tooManyDirs();
   }
   const basesFor = (index: number) => [...commandBases[index]!];
   if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(index).some((base) => writesLedgerAt(command, base, home, state, shadowed, globOpts)))) return commandReason;

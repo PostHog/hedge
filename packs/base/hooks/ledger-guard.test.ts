@@ -927,6 +927,13 @@ describe("the Base ledger guard on input it cannot read", () => {
     expect(reason).toContain("stop and report");
   });
 
+  test.each(["cd a; cd b; cd c; cd d; cd e; cd f; cd g; pwd", "for f in a b; do echo $f; done; cd a; cd b; cd c; cd d; cd e; cd f; cd g"])("only says stop when no loop repeats the cd: %s", async (command) => {
+    const { home } = homeWithState();
+    const reason = await refusalOf(bash(command, home), "claude", home);
+    expect(reason).toContain("(too many directory changes). Stop and report this to");
+    expect(reason).not.toContain("Write each folder out");
+  });
+
   test("reads the form it asks for: 20 folders pass, and a guarded folder among them does not", async () => {
     const { home } = homeWithState();
     const folders = Array.from({ length: 20 }, (_, index) => `packages/p${index}`);
