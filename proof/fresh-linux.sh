@@ -42,6 +42,11 @@ done
 
 work=$(mktemp -d /var/tmp/hedge-proof.XXXXXX)
 chmod 755 "$work"
+# Every file of /etc/skel but none of its directories: on a CI runner those hold hundreds of megabytes of toolchains,
+# which take most of a minute to copy and which a new user on a plain Linux machine does not have.
+skel="$work/skel"
+mkdir "$skel"
+find /etc/skel -mindepth 1 -maxdepth 1 \( -type f -o -type l \) -exec cp -P -t "$skel" {} +
 github="$work/github"
 fails="$work/fails"
 : >"$fails"
@@ -218,7 +223,7 @@ make_user() {
   home=$2
   ! id "$user" >/dev/null 2>&1 || die "user $user exists already."
   created="$created $user:$home"
-  useradd -d "$home" -m -s /bin/bash -K UMASK=022 "$user"
+  useradd -k "$skel" -d "$home" -m -s /bin/bash -K UMASK=022 "$user"
   if [ "$(home_of "$user")" != "$home" ] || [ -L "$home" ]; then die "useradd did not give $user the home $home."; fi
   uid=$(id -u "$user")
   [ "$(stat -c %u "$home")" = "$uid" ] || die "$home is not owned by $user."
