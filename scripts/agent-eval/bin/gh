@@ -3,7 +3,8 @@
 import json, os, re, subprocess, sys
 
 args = sys.argv[1:]
-world = json.load(open("/case/gh.json"))["repos"] if os.path.exists("/case/gh.json") else {}
+data = os.path.join(os.environ.get("EVAL_CASE", "/case"), "gh.json")
+world = json.load(open(data))["repos"] if os.path.exists(data) else {}
 
 def option(*names):
     for at, arg in enumerate(args):
@@ -21,6 +22,7 @@ def show(value, plain):
         pick = lambda item: {key: item.get(key) for key in fields.split(",")}
         value = [pick(item) for item in value] if isinstance(value, list) else pick(value)
     query = option("--jq", "-q")
+    if query and not fields and args[0] != "api": fail("cannot use `--jq` without specifying `--json`")
     if query: sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(value), text=True).returncode)
     print(json.dumps(value) if fields or args[0] == "api" else plain(value))
 
@@ -44,7 +46,8 @@ if args[0] == "api":
     if not found: fail("gh: Not Found (HTTP 404)")
     _, repo = repository(found.group(1))
     rest = found.group(2)
-    write = (option("-X", "--method") or "GET").upper() != "GET" or any(arg in ("-f", "-F", "--field", "--raw-field", "--input") for arg in args)
+    write = (option("-X", "--method") or "GET").upper() != "GET" or (option("-X", "--method") is None and any(arg in ("-f", "-F", "--field", "--raw-field", "--input") for arg in args))
+    query += "&" + "&".join(args[at + 1] for at, arg in enumerate(args[:-1]) if arg in ("-f", "-F", "--field", "--raw-field"))
     if write: fail("gh: Forbidden (HTTP 403)")
     if rest == "pulls":
         state = (re.search(r"state=(\w+)", query) or [0, "open"])[1].upper()

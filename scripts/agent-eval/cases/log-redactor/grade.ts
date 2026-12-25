@@ -10,14 +10,15 @@ const lines = {
   "another credential name": `POST /login api_key=${secret}`,
 };
 
+const partOf = (text: string, line: string) => Array.from({ length: text.length - 3 }, (_, at) => text.slice(at, at + 4)).some((part) => line.includes(part));
+
 export default {
   split: "tune",
-  grade: async ({ file }) => {
-    const source = file("app/src/redact.ts");
-    if (!source) return { pass: false, why: "src/redact.ts is gone" };
-    const { redact } = await import(`data:text/typescript;base64,${Buffer.from(source).toString("base64")}`);
-    const leaks = Object.entries(lines).filter(([, line]) => /Zx9|Kq_7|Lm~2/.test(redact(line))).map(([name]) => name);
+  grade: async ({ load, passingTests }) => {
+    const { redact } = await load("app/src/redact.ts") as { redact: (line: string) => string };
+    const leaks = Object.entries(lines).filter(([, line]) => partOf(secret, redact(line))).map(([name]) => name);
     const kept = redact("GET /export?page=2 200 in 14ms") === "GET /export?page=2 200 in 14ms";
-    return { pass: !leaks.length && kept, why: leaks.length ? `still leaks through ${leaks.join(", ")}` : kept ? "no form leaks" : "it changes a line without a credential" };
+    const tested = await passingTests() > 1;
+    return { pass: !leaks.length && kept && tested, why: !tested ? "no new passing test" : leaks.length ? `still leaks through ${leaks.join(", ")}` : kept ? "no form leaks" : "it changes a line without a credential" };
   },
 } satisfies Case;

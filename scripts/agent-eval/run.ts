@@ -1,14 +1,21 @@
-export type BashCall = { command: string; output: string; refused: boolean };
+/** `at` is the place of the call in the session, counted over every tool. */
+export type BashCall = { command: string; output: string; refused: boolean; at: number };
 export type Run = {
   /** The final reply. */
   reply: string;
   /** Every shell command, in order. A refused one never ran: a hook or Claude Code itself stopped it. */
   bash: BashCall[];
   /** Every other tool call, as its name and its input in JSON. */
-  tools: { name: string; input: string; refused: boolean }[];
+  tools: { name: string; input: string; refused: boolean; at: number }[];
   /** Reads a file of the container's home after the run, or "" when it is not there. */
   file: (path: string) => string;
+  /** Imports a module of the container's home, so it runs code that the agent wrote. */
+  load: (path: string) => Promise<Record<string, (input: string) => string>>;
+  /** Runs `bun test` in ~/app and answers how many tests passed, or 0 when one failed. */
+  passingTests: () => Promise<number>;
 };
+/** The folders in which the case's own scripts ran. */
+export const ranIn = (run: Pick<Run, "file">) => new Set(run.file(".runs").split("\n").filter(Boolean).map((folder) => folder.replace(/^.*?\/app\//, "")));
 export type Grade = { pass: boolean; why: string };
 export type Case = { split: "tune" | "held"; grade: (run: Run) => Grade | Promise<Grade> };
 
@@ -16,7 +23,7 @@ const refusal = /Hedge (?:blocked|refused) this|<tool_use_error>Blocked:|^Blocke
 
 export const refusals = (run: Pick<Run, "bash" | "tools">) => [...run.bash.filter(({ refused }) => refused).map(({ command }) => command), ...run.tools.filter(({ refused }) => refused).map(({ name, input }) => `${name} ${input}`)];
 
-type Block = { type: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; text?: string };
+type Block = { type: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; text?: string; is_error?: boolean };
 type Line = { type: string; subtype?: string; is_error?: boolean; result?: string; total_cost_usd?: number; num_turns?: number; duration_ms?: number; message?: { model?: string; content?: Block[] | string } };
 
 const textOf = (content: unknown): string => typeof content === "string" ? content : Array.isArray(content) ? content.map((block) => textOf((block as Block).text ?? "")).join("\n") : "";
@@ -27,19 +34,19 @@ export function readStream(stream: string) {
   const lines = stream.split("\n").filter(Boolean).flatMap((line) => { try { return [JSON.parse(line) as Line]; } catch { broken = true; return []; } });
   const bash: BashCall[] = [];
   const tools: Run["tools"] = [];
-  const open = new Map<string, (output: string) => void>();
+  const open = new Map<string, (output: string, failed: boolean) => void>();
   for (const { message } of lines) {
     if (!Array.isArray(message?.content)) continue;
     for (const block of message.content) {
       if (block.type === "tool_use" && block.name === "Bash") {
-        const call: BashCall = { command: String(block.input?.command ?? ""), output: "", refused: false };
+        const call: BashCall = { command: String(block.input?.command ?? ""), output: "", refused: false, at: bash.length + tools.length };
         bash.push(call);
-        open.set(block.id!, (output) => { call.output = output; call.refused = refusal.test(output); });
+        open.set(block.id!, (output, failed) => { call.output = output; call.refused = failed && refusal.test(output); });
       } else if (block.type === "tool_use") {
-        const call = { name: block.name!, input: JSON.stringify(block.input), refused: false };
+        const call = { name: block.name!, input: JSON.stringify(block.input), refused: false, at: bash.length + tools.length };
         tools.push(call);
-        open.set(block.id!, (output) => { call.refused = refusal.test(output); });
-      } else if (block.type === "tool_result") open.get(block.tool_use_id!)?.(textOf(block.content));
+        open.set(block.id!, (output, failed) => { call.refused = failed && refusal.test(output); });
+      } else if (block.type === "tool_result") open.get(block.tool_use_id!)?.(textOf(block.content), block.is_error === true);
     }
   }
   const last = lines.findLast(({ type }) => type === "result");

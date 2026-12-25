@@ -14,7 +14,8 @@ export function hostRelay(socket: string, upstream: string, key: string) {
       for (const name of [...hop, "authorization", "x-api-key"]) headers.delete(name);
       headers.set("x-api-key", key);
       headers.set("authorization", `Bearer ${key}`);
-      const answer = await fetch(upstream.replace(/\/$/, "") + pathname + search, { method: "POST", headers, body: await request.arrayBuffer(), signal: request.signal });
+      const answer = await fetch(upstream.replace(/\/$/, "") + pathname + search, { method: "POST", headers, body: await request.arrayBuffer(), signal: request.signal, redirect: "manual" });
+      if (answer.status >= 300 && answer.status < 400) return new Response("the model API sent a redirect", { status: 502 });
       const reply = new Headers(answer.headers);
       for (const name of ["content-encoding", "content-length", "transfer-encoding"]) reply.delete(name);
       return new Response(answer.body, { status: answer.status, headers: reply });

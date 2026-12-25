@@ -90,21 +90,22 @@ async function main(args: string[]) {
     mkdirSync(join(log, "grade"));
     const container = (mounts: string[], more: string[]) => Bun.spawn(["docker", "run", "--rm", "--init", "--network", "none", "--memory", "3g", "--user", `${process.getuid!()}:${process.getgid!()}`, "-e", "HOME=/home/dev",
       ...[`${home}:/home/dev`, `${process.execPath}:/usr/local/bin/bun:ro`, ...mounts].flatMap((mount) => ["-v", mount]), ...more], { stdout: "ignore", stderr: "pipe" });
-    // The session sees its task and its world, never the grader.
+    // The session sees its task and its world, never a grader: the checkout holds those too, so its scripts/ stays empty.
     const world = ["prompt.md", "setup.sh", "gh.json"].filter((name) => existsSync(join(item.dir, name))).map((name) => `${join(item.dir, name)}:/case/${name}:ro`);
     const session = container([`${join(log, "log")}:/log`, ...world, ...["enter.sh", "relay.ts", "bin"].map((name) => `${join(here, name)}:/eval/${name}:ro`), `${options.hedge}:${options.hedge}:ro`, `${join(scratch, "model.sock")}:/run/eval/model.sock`, `${claudePath}:/usr/local/bin/claude:ro`],
-      ["-e", `EVAL_MODEL=${options.model}`, "-e", `EVAL_EFFORT=${options.effort}`, "-e", "EVAL_TIMEOUT=600", image, "bash", "/eval/enter.sh"]);
+      ["--tmpfs", `${options.hedge}/scripts`, "-e", `EVAL_MODEL=${options.model}`, "-e", `EVAL_EFFORT=${options.effort}`, "-e", "EVAL_TIMEOUT=600", image, "bash", "/eval/enter.sh"]);
     const stderr = await new Response(session.stderr).text();
-    await session.exited;
+    const exit = await session.exited;
     const grader = container([`${join(log, "log")}:/log:ro`, `${join(log, "grade")}:/grade`, `${here}:/eval:ro`, `${item.dir}:/case:ro`], [image, "timeout", "-k", "5", "60", "bun", "/eval/grade.ts", "/home/dev", "/log/stream.jsonl", "/case/grade.ts", "/grade/grade.json"]);
     const graderError = await new Response(grader.stderr).text();
     await grader.exited;
     const graded = join(log, "grade/grade.json");
     if (!existsSync(graded)) return { name: item.name, split: item.split, run, pass: false, why: "the grader wrote no answer", error: `the grader wrote no answer: ${graderError.slice(0, 200)}`, refused: [], cost: 0, turns: 0, seconds: 0 };
     const { read, grade } = JSON.parse(readFileSync(graded, "utf8")) as Awaited<ReturnType<typeof gradeSession>>;
-    const error = read.error && `${read.error} ${stderr.slice(0, 200)}`.trim();
-    const result = { name: item.name, split: item.split, run, ...grade, ...error ? { error } : {}, refused: refusals(read), cost: read.cost, turns: read.turns, seconds: read.seconds, model: read.model };
-    console.error(`${error ? "?" : grade.pass ? "PASS" : "FAIL"} ${item.name} ${run}: ${grade.why}`);
+    const problem = read.error ?? (exit ? `the session ended with exit code ${exit}` : undefined);
+    const error = problem && `${problem} ${stderr.slice(0, 200)}`.trim();
+    const result = { name: item.name, split: item.split, run, ...error ? { pass: false, why: error, error } : grade, refused: refusals(read), cost: read.cost, turns: read.turns, seconds: read.seconds, model: read.model };
+    console.error(`${error ? "?" : result.pass ? "PASS" : "FAIL"} ${item.name} ${run}: ${result.why}`);
     return result;
   }
 
