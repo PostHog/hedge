@@ -3,7 +3,10 @@ on:
   push:
     branches: [main, "probe/**"]
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+  # pr-text.yml calls this when a pull request moves to another base.
+  workflow_call:
+    secrets:
+      FLEET_PRIVACY_DENYLIST:
 permissions:
   contents: read
 jobs:
@@ -108,12 +111,3 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           FLEET_PRIVACY_DENYLIST: ${{ secrets.FLEET_PRIVACY_DENYLIST }}
         run: sh scripts/privacy-scan.sh "$BASE"
-      - name: Scan the pull request title and body
-        if: github.event_name == 'pull_request'
-        env:
-          FLEET_PRIVACY_DENYLIST: ${{ secrets.FLEET_PRIVACY_DENYLIST }}
-        # Read from the event file, not step env: the runner prints step env values in the log.
-        run: |
-          jq -r '.pull_request.title, (.pull_request.body // "")' "$GITHUB_EVENT_PATH" >"$RUNNER_TEMP/pr-text" 2>/dev/null ||
-            { echo "privacy: could not read the pull request text; failing closed." >&2; exit 2; }
-          sh scripts/privacy-scan.sh --text <"$RUNNER_TEMP/pr-text"
