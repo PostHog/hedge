@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "./git.ts";
 import { memoryTemp } from "./memory-temp.ts";
@@ -42,6 +42,38 @@ test("removes what a worker that has ended left behind, and keeps the folders of
   memoryTemp({}, { ...at(memory), pid: process.pid });
   expect(existsSync(ended)).toBe(false);
   expect(existsSync(join(running, "in-use"))).toBe(true);
+});
+
+test.skipIf(process.getuid?.() === 0)("removes a read-only folder that a killed worker left behind, and still uses the memory root", () => {
+  const memory = temp.make("memory-");
+  const ended = memoryTemp({}, { ...at(memory), pid: deadPid() })!;
+  const locked = join(ended, "state/locked");
+  mkdirSync(locked, { recursive: true });
+  writeFileSync(join(locked, "kept"), "");
+  chmodSync(locked, 0o500);
+  try {
+    const env: Record<string, string | undefined> = {};
+    expect(memoryTemp(env, { ...at(memory), pid: process.pid })).toBe(join(rootOf(memory), String(process.pid)));
+    expect(env.TMPDIR).toBe(join(rootOf(memory), String(process.pid)));
+    expect(existsSync(ended)).toBe(false);
+  } finally {
+    if (existsSync(locked)) chmodSync(locked, 0o700);
+  }
+});
+
+test.skipIf(process.getuid?.() === 0)("follows no link that an ended worker left behind", () => {
+  const memory = temp.make("memory-");
+  const outside = temp.make("outside-");
+  chmodSync(outside, 0o755);
+  mkdirSync(rootOf(memory), { mode: 0o700 });
+  symlinkSync(outside, join(rootOf(memory), String(deadPid())));
+  chmodSync(rootOf(memory), 0o500);
+  try {
+    memoryTemp({}, { ...at(memory), pid: process.pid });
+    expect(statSync(outside).mode & 0o777).toBe(0o755);
+  } finally {
+    chmodSync(rootOf(memory), 0o700);
+  }
 });
 
 test("leaves TMPDIR alone where the memory root has too little room", () => {

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { tempDirs } from "../../src/testing/git.ts";
 import { mentionSearch } from "./lib/pager-poll.ts";
 import { NoGatewayKey, SearchFailure, searchMentions, type Found } from "./lib/pager-search.ts";
@@ -7,6 +7,7 @@ import { recordedAnswer, recordedText, slackWorkspace, type SlackWorkspace } fro
 
 const ownerId = "U0OWNER";
 const temp = tempDirs();
+afterEach(() => temp.cleanup());
 const fields = ["channel_id", "message_ts", "cursor", "user_id", "channel_types", "filters"];
 const keyOf = (tool: string, args: Record<string, unknown>) => JSON.stringify([tool, ...fields.map((field) => args[field])]);
 type Change = (body: string) => string;
