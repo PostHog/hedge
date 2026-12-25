@@ -67,8 +67,8 @@ with the level; a later commit neither adds nor drops it.`;
 const overrideHelp = `The PR's review level, which hedge proof level prints, sets its review cap: 2 reads at low, 3 at medium and 4 at
 high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, clean reads included, in every phase and every mode,
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
-repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
-that resolved a conflict count for nothing. That merge gets its free read once a read, or the gate's carry of one, covers
+repository reads and writes the PR's one set of review records. A dropped read, a verify read saved as unreadable,
+and a final read of a base merge that resolved a conflict count for nothing. That merge gets its free read once a read, or the gate's carry of one, covers
 every PR commit below it, such as after exact reverts. When unread commits below it end that carry, the refusal names
 where it stops.
 Reads that a Hedge engine without the cap left on a PR count for nothing: the PR's first read under the cap frees them
