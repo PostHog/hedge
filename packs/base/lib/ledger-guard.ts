@@ -1414,7 +1414,8 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   };
   for (let pass = 0; pass <= maxTrackedDirs; pass++) {
     if (!propagate()) break;
-    if (pass === maxTrackedDirs) throw tooManyDirs();
+    // Only a loop feeds folders back, so only a loop can keep this from settling.
+    if (pass === maxTrackedDirs) throw new LoopOverFolders();
   }
   const basesFor = (index: number) => [...commandBases[index]!];
   if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(index).some((base) => writesLedgerAt(command, base, home, state, shadowed, globOpts)))) return commandReason;
