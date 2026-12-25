@@ -178,6 +178,17 @@ describe("the Dream workflow of the Memory pack", () => {
     expect(plan({ ...dreamOn, workflows: {} }, hub).settings["hub.dreamSessions"]).toBeUndefined();
   });
 
+  test("starts no job of its own for Deep dream, which is off by default, needs Dream on, and states its cost", () => {
+    const deepOn = { ...dreamOn, workflows: { dream: true, "deep-dream": true } };
+    const workflow = sources[0]!.packs.find((pack) => pack.manifest.name === "memory")!.manifest.workflows!.find((item) => item.id === "deep-dream")!;
+    expect(workflow).toMatchObject({ default: false, needs: ["hub", "gh"], requires: ["dream"] });
+    expect(workflow.risk).toMatch(/up to five workers .* AI plan/);
+    expect(plan(dreamOn, hub).settings["hub.deepDreamFixes"]).toBeUndefined();
+    expect(plan(deepOn, hub).settings["hub.deepDreamFixes"]).toBe(5);
+    expect(plan({ ...deepOn, workflows: { "deep-dream": true } }, hub).settings["hub.deepDreamFixes"]).toBeUndefined();
+    expect(plan(deepOn, hub).jobs.filter((job) => job.workflow === "deep-dream")).toEqual([]);
+  });
+
   test("passes the Memory pack's memory.repo only when the Memory pack is on", () => {
     expect(plan(dreamOn, hub).settings["memory.repo"]).toBe("me/notes");
     expect(plan({ ...dreamOn, packs: ["hub"] }, hub).settings["memory.repo"]).toBeUndefined();

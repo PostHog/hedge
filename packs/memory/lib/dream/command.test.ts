@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tempDirs } from "../../../../src/testing/git.ts";
+import { git, tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
 import type { Result } from "../../../hub/lib/process.ts";
 import { digestLines, inboxDir, type Digest } from "./digest.ts";
@@ -10,6 +10,7 @@ import type { ModelRow } from "../../../base/lib/models.ts";
 import { quote } from "../../../hub/lib/machine.ts";
 import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, failureOf, modelAnalyst, modelAsk, reasonOf, render, type Analyst, type Spawn } from "./analyze.ts";
 import { dreamCommand, dreamPeers, type DreamIo } from "./command.ts";
+import { realGit } from "./testing.ts";
 import { remoteLauncher } from "../../../../src/hub/ssh.ts";
 
 const temp = tempDirs();
@@ -287,6 +288,60 @@ test("run exits 1 when the thread does not start", async () => {
   const { io: dream, said } = io(hubHome(), { launch: async () => { throw new Error("T3 Code is not running"); } });
   expect(await dreamCommand(["run"], dream)).toBe(1);
   expect(said.at(-1)).toBe("Hedge dream: cannot start the dream thread: T3 Code is not running");
+});
+
+const monday = Date.parse("2026-11-09T04:10:00Z");
+const deepSettings = { HEDGE_SETTINGS: JSON.stringify({ ...settings, "hub.deepDreamFixes": 5 }) };
+const deepThread = (home: string) => ({ title: "Deep dream 2026-11-09", prompt: `Follow the deep-dream skill with the worktree ${join(home, "dev/dream/deep-2026-11-09")}.` });
+
+test("on Mondays run starts the deep dream after the nightly one, only while Deep dream is on, and on no other day", async () => {
+  const titles = async (fields: Partial<DreamIo>) => {
+    const { io: dream, launched } = io(hubHome(), fields);
+    expect(await dreamCommand(["run"], dream)).toBe(0);
+    return launched.map(({ title }) => title);
+  };
+  expect(await titles({ env: deepSettings, now: () => monday })).toEqual(["Dream 2026-11-09", "Deep dream 2026-11-09"]);
+  expect(await titles({ now: () => monday })).toEqual(["Dream 2026-11-09"]);
+  for (const days of [1, 2, 3, 4, 5, 6]) expect(await titles({ env: deepSettings, now: () => monday + days * 86_400_000 })).toHaveLength(1);
+});
+
+test("on Mondays run starts the deep dream though the nightly part failed, and exits 1 when either failed", async () => {
+  const home = hubHome();
+  const failing = io(home, { env: deepSettings, now: () => monday, onPeer: async () => ok(line(digest())), analyst: () => async () => { throw new AnalystFailure("exit 2"); } });
+  expect(await dreamCommand(["run"], failing.io)).toBe(1);
+  expect(failing.launched).toEqual([deepThread(home)]);
+  const started: string[] = [];
+  const { io: dream, said } = io(hubHome(), { env: deepSettings, now: () => monday, launch: async (title) => { if (title.startsWith("Deep")) throw new Error("T3 Code is not running"); return started.push(title), "thread-1"; } });
+  expect(await dreamCommand(["run"], dream)).toBe(1);
+  expect(started).toEqual(["Dream 2026-11-09"]);
+  expect(said.at(-1)).toBe("Hedge dream: cannot start the deep dream: T3 Code is not running");
+});
+
+test("deep adds a worktree on its own branch beside the nightly one and starts one thread there, on any day", async () => {
+  const home = temp.make("hedge-dream-");
+  writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "hub" }), "seed/MEMORY.md": "# Memory index\n" });
+  git(home, "init", "-q", "-b", "main", "seed");
+  git(join(home, "seed"), "add", "-A");
+  git(join(home, "seed"), "commit", "-q", "-m", "memory");
+  git(home, "clone", "-q", "seed", ".agents/memory");
+  const { io: dream, launched, printed } = io(home, { env: deepSettings, now: () => monday, git: realGit });
+  expect(await dreamCommand(["deep"], dream)).toBe(0);
+  const worktree = join(home, "dev/dream/deep-2026-11-09");
+  expect(git(worktree, "branch", "--show-current")).toBe("deep/2026-11-09");
+  expect(launched).toEqual([deepThread(home)]);
+  expect(printed).toEqual([`Started the deep dream thread thread-1 for ${worktree}`]);
+});
+
+test("deep refuses while Deep dream is off, and on a machine that is not the hub", async () => {
+  const off = io(hubHome());
+  expect(await dreamCommand(["deep"], off.io)).toBe(1);
+  expect(off.said).toEqual(["Deep dream is off: turn it on with hedge packs --workflows dream=on,deep-dream=on, then run hedge apply"]);
+  const home = temp.make("hedge-dream-");
+  writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "devbox" }) });
+  const elsewhere = io(home, { env: deepSettings });
+  expect(await dreamCommand(["deep"], elsewhere.io)).toBe(1);
+  expect(elsewhere.said.at(-1)).toContain("hedge dream deep runs only on the hub");
+  expect([...off.launched, ...elsewhere.launched]).toEqual([]);
 });
 
 test("render shortens a long session from the middle and keeps the opening and the end", () => {

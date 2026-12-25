@@ -11,7 +11,7 @@ import { publish } from "./publish.ts";
 import { quiz, type QuizModels } from "./quiz.ts";
 import { searchSessions } from "./search.ts";
 import { collect, collectedDir, dateOf, type DreamBoxes } from "./collect.ts";
-import { digestLines, dreamIsOn, dreamWorktrees, dreamPromptStart, dreamSessionsKey, localDigests, memoryCheckout, parseSince, redactDigest, sessionKeepDays, stateDir } from "./digest.ts";
+import { deepDreamIsOn, deepPromptStart, digestLines, dreamIsOn, dreamWorktrees, dreamPromptStart, dreamSessionsKey, localDigests, memoryCheckout, parseSince, redactDigest, sessionKeepDays, stateDir } from "./digest.ts";
 import { scorecardText } from "./scorecard.ts";
 import { addDreamWorktree } from "./worktree.ts";
 
@@ -38,7 +38,8 @@ const usage = `Usage:
   hedge dream analyze [<run>] [--limit n] [--jobs 6]    Ask one analyst per collected session for findings
   hedge dream audit [<run>] [--limit 40]                Check each note the sync wrote since the last audit against its session
   hedge dream prepare [--since 2d]                      collect, analyze, audit, then add the dream's worktree; prints the run directory and the worktree
-  hedge dream run                                       On the hub: prepare, then start the T3 thread that follows the dream skill
+  hedge dream run                                       On the hub: prepare, then start the T3 thread that follows the dream skill; on Mondays also deep, when Deep dream is on
+  hedge dream deep                                      On the hub: add the deep dream's worktree, then start the T3 thread that looks for root causes
   hedge dream budget [<memory checkout>] [--json]       Check the memory size limits; exit 1 when one fails
   hedge dream scorecard [<memory checkout>]             On the hub: print the memory scorecard
   hedge dream logs [--since 7d]                         Print this machine's Dream sessions, for the deep dream
@@ -55,6 +56,7 @@ const publishUsage = "Usage: hedge dream publish <worktree>";
 
 const memoryRefusal = "Dream needs the Memory pack: turn it on, then run hedge apply";
 const dreamOff = "Dream is off: turn it on with hedge packs --workflows dream=on, then run hedge apply";
+const deepOff = "Deep dream is off: turn it on with hedge packs --workflows dream=on,deep-dream=on, then run hedge apply";
 const hubOnly = ["collect", "prepare", "run"];
 const spending = ["analyze", "audit", "prepare", "run"];
 
@@ -161,6 +163,20 @@ async function nightly(args: string[], io: DreamIo): Promise<number> {
   }
 }
 
+async function deepDream(io: DreamIo): Promise<number> {
+  try {
+    const date = dateOf(io.now());
+    const worktree = await addDreamWorktree(io.home, memoryCheckout(io.home, io.env), date, io.git, "deep");
+    io.print(`Started the deep dream thread ${await io.launch(`Deep dream ${date}`, `${deepPromptStart} with the worktree ${worktree}.`)} for ${worktree}`);
+    return 0;
+  } catch (error) {
+    return io.say(`Hedge dream: cannot start the deep dream: ${(error as Error).message}`), 1;
+  }
+}
+
+// The UTC day, as in the dates that name the runs and the worktrees.
+const isMonday = (at: number) => new Date(at).getUTCDay() === 1;
+
 async function printRun(command: string, work: () => Promise<string>, io: DreamIo): Promise<number> {
   try {
     io.print(await work());
@@ -183,16 +199,19 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
     io.print(digestLines(io.home, io.self, parseSince(since, io.now()), io.now(), io.env));
     return 0;
   }
-  if (!command || !["collect", "analyze", "audit", "prepare", "run", "budget", "scorecard", "logs", "commit", "check", "quiz", "publish", "search"].includes(command)) {
+  if (!command || !["collect", "analyze", "audit", "prepare", "run", "deep", "budget", "scorecard", "logs", "commit", "check", "quiz", "publish", "search"].includes(command)) {
     io.print(`${usage}\n`);
     return command === undefined || command === "help" || command === "--help" ? 0 : 2;
   }
   if (typeof settingsOf(io.env)["memory.repo"] !== "string") return io.say(memoryRefusal), 1;
   if (spending.includes(command) && !dreamIsOn(io.env)) return io.say(dreamOff), 1;
   const state = stateDir(io.home, io.env);
-  if (command === "run") {
+  if (command === "deep" && !deepDreamIsOn(io.env)) return io.say(deepOff), 1;
+  if (command === "run" || command === "deep") {
     try { requireHub(io, command); } catch (error) { return io.say(`Hedge dream: ${(error as Error).message}`), 1; }
-    return nightly(rest, io);
+    if (command === "deep") return deepDream(io);
+    const night = await nightly(rest, io);
+    return deepDreamIsOn(io.env) && isMonday(io.now()) ? Math.max(night, await deepDream(io)) : night;
   }
   if (hubOnly.includes(command)) requireHub(io, command);
   if (command === "collect") return io.print(await collectNow(rest, io)), 0;

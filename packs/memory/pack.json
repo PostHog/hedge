@@ -24,7 +24,8 @@
     }
   ],
   "skills": [
-    "skills/dream"
+    "skills/dream",
+    "skills/deep-dream"
   ],
   "settings": [
     {
@@ -88,6 +89,13 @@
       "type": "number",
       "default": 150,
       "ask": "never"
+    },
+    {
+      "key": "hub.deepDreamFixes",
+      "question": "How many root causes may one Deep dream fix, each in a draft pull request of its own?",
+      "type": "number",
+      "default": 5,
+      "ask": "never"
     }
   ],
   "workflows": [
@@ -137,6 +145,24 @@
       ],
       "sentence": "Each night, the hub reads the day's agent sessions from every machine and opens one draft pull request that adds to, condenses, and prunes your shared memory.",
       "risk": "Every run sends your agent sessions to an analyst model and spends your AI plan's usage, so it starts off. Your session text stays on the hub for 14 days."
+    },
+    {
+      "id": "deep-dream",
+      "name": "Deep dream",
+      "default": false,
+      "needs": [
+        "hub",
+        "gh"
+      ],
+      "requires": [
+        "dream"
+      ],
+      "settings": [
+        "hub.alias",
+        "hub.deepDreamFixes"
+      ],
+      "sentence": "Each Monday, after the nightly dream starts, the hub looks for the root causes behind your notes and the week's reported problems, and opens a draft pull request for each one it fixes, in your code, CI, or skills.",
+      "risk": "Every run starts one agent that reads your whole memory, and up to five workers that change code in your repositories and open draft pull requests, so it starts off. All of it spends your AI plan's usage."
     }
   ],
   "config": [
@@ -245,6 +271,7 @@
     "dream": [
       "digest",
       "run",
+      "deep",
       "collect",
       "prepare",
       "analyze",

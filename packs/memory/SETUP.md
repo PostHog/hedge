@@ -3,7 +3,7 @@
 Read this when the person picks the Memory pack.
 
 One private GitHub repo holds what agents learn and what the person saves,
-and every machine reads it. The pack has three workflows:
+and every machine reads it. The pack has four workflows:
 
 - **Shared memory** (on): agents keep what they learn as notes in the repo.
 - **Context library** (on): a prompt about a topic of the person's plans,
@@ -12,6 +12,9 @@ and every machine reads it. The pack has three workflows:
   `hedge doctor` says so.
 - **Dream** (off): each night the hub turns the day's sessions into one draft
   pull request on the memory. It needs the Hub pack.
+- **Deep dream** (off): each Monday the hub also looks for the root causes
+  behind the notes, and opens a draft pull request for each of up to
+  `hub.deepDreamFixes` fixes. It needs Dream.
 
 Ask with your question tool which repo to use:
 
@@ -33,7 +36,8 @@ Ask with your question tool which repo to use:
   somewhere other than `~/dev/context-library`.
 
 To leave the context library off, add `context-library=off` to `--workflows`.
-To turn Dream on, add `dream=on`.
+To turn Dream on, add `dream=on`. To add Deep dream, add
+`dream=on,deep-dream=on`.
 
 With the MCP gateway on, the hub also serves the library's search as the
 `context_search` tool. It mounts the hub's checkout read-only and logs no
