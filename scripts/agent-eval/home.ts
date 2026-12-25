@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadPacks } from "../../src/pack/manifest.ts";
 import { resolve } from "../../src/reconciler/resolve.ts";
@@ -35,6 +35,15 @@ export async function writeHome(home: string, engineDir: string, standIns: strin
   mkdirSync(join(home, ".agents/memory"), { recursive: true });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(join(home, ".local/bin/hedge"), `#!/bin/sh\nexec sh '${join(engineDir, "hedge")}' "$@"\n`, { mode: 0o755 });
+}
+
+/** Copies what a session may see of the checkout: the tracked files, without this eval's graders. A credential file or an old transcript in the checkout stays behind. */
+export function stageCheckout(from: string, to: string) {
+  const listed = Bun.spawnSync(["git", "-C", from, "ls-files", "-z"]);
+  if (!listed.success) throw new Error(`${from} is no Git checkout`);
+  for (const file of listed.stdout.toString().split("\0")) {
+    if (file && !file.startsWith("scripts/") && existsSync(join(from, file))) cpSync(join(from, file), join(to, file), { recursive: true, verbatimSymlinks: true });
+  }
 }
 
 export const copyHome = (from: string, to: string) => cpSync(from, to, { recursive: true, verbatimSymlinks: true });

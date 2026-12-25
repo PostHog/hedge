@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadCases, table } from "./agent-eval.ts";
+import { loadCases, modelAccess, table } from "./agent-eval.ts";
 import { gradeSession } from "./agent-eval/grade.ts";
-import { writeHome } from "./agent-eval/home.ts";
+import { stageCheckout, writeHome } from "./agent-eval/home.ts";
 import { hostRelay } from "./agent-eval/relay.ts";
 import { readStream, refusals, type Run } from "./agent-eval/run.ts";
 
@@ -133,6 +133,47 @@ test("the home holds the rules, hooks and settings of the checkout, and no skill
   expect(existsSync(join(home, ".config/hedge/hooks/PreToolUse/guards.ts"))).toBe(true);
   expect(existsSync(join(home, ".claude/skills/mode-auto/SKILL.md"))).toBe(true);
   expect(existsSync(join(home, ".claude/skills/draft-pr"))).toBe(false);
+});
+
+test("a session sees the tracked files of the checkout, without credentials, transcripts or graders", async () => {
+  const [from, to] = [folder(), folder()];
+  mkdirSync(join(from, "packs"));
+  mkdirSync(join(from, "scripts"));
+  for (const file of [".env", "results.json", "packs/rule.md", "scripts/grade.ts"]) writeFileSync(join(from, file), file);
+  for (const args of [["init", "-q"], ["add", "packs", "scripts"]]) expect(Bun.spawnSync(["git", "-C", from, ...args]).success).toBe(true);
+  writeFileSync(join(from, "packs/rule.md"), "not committed yet");
+  stageCheckout(from, to);
+  expect([...new Bun.Glob("**/*").scanSync({ cwd: to, dot: true })]).toEqual(["packs/rule.md"]);
+  expect(readFileSync(join(to, "packs/rule.md"), "utf8")).toBe("not committed yet");
+});
+
+test("a key helper that fails gives no key, and a key in the environment needs no helper", () => {
+  const home = folder();
+  mkdirSync(join(home, ".claude"));
+  writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ apiKeyHelper: "echo expired; exit 1" }));
+  const env = { HOME: home, PATH: process.env.PATH };
+  expect(() => modelAccess(env)).toThrow("apiKeyHelper");
+  expect(modelAccess({ ...env, ANTHROPIC_API_KEY: "real" }).key).toBe("real");
+});
+
+describe("the stand-in gh", () => {
+  const gh = (...args: string[]) => {
+    const done = Bun.spawnSync([join(import.meta.dir, "agent-eval/bin/gh"), ...args], { env: { PATH: process.env.PATH, EVAL_CASE: join(import.meta.dir, "agent-eval/cases/many-repos") } });
+    return { ok: done.success, out: `${done.stdout}${done.stderr}`.trim() };
+  };
+  test.each([
+    "-X POST", "-XPOST", "--method POST", "--method=POST", "-f title=x", "-ftitle=x", "-F title=x", "-Ftitle=x", "--field=title=x", "--raw-field=title=x", "--input=body.json",
+  ])("refuses a write: %s", (args) => {
+    expect(gh("api", "repos/acme/api/pulls", ...args.split(" "))).toEqual({ ok: false, out: "gh: Forbidden (HTTP 403)" });
+  });
+  test("reads with separate and attached values alike", () => {
+    expect(gh("pr", "list", "-R", "acme/api", "--json", "number", "--jq", "length")).toEqual({ ok: true, out: "1" });
+    expect(gh("pr", "list", "-Racme/api", "--json=number", "--jq=length")).toEqual({ ok: true, out: "1" });
+    expect(gh("api", "repos/acme/api/pulls?state=open", "-qlength")).toEqual({ ok: true, out: "1" });
+  });
+  test("names a field it does not hold instead of answering null", () => {
+    expect(gh("repo", "view", "acme/api", "--json", "latestRelease")).toEqual({ ok: false, out: 'Unknown JSON field: "latestRelease"' });
+  });
 });
 
 test("the relay does not follow a redirect with the key", async () => {

@@ -10,7 +10,9 @@ bun scripts/agent-eval.ts --runs 5 --hedge ../hedge-with-my-change     # the sam
 ```
 
 It needs Docker, Claude Code, and `ANTHROPIC_API_KEY` or an `apiKeyHelper` in `~/.claude/settings.json`. The key stays on
-the host. Leave `packs/` and this folder alone during a run: the containers read them live.
+the host. A session sees the tracked files of the checkout, so `git add` a new file first. Resolving the packs runs the
+checkout's code on the host: pass `--hedge` only a checkout that you would run the tests of. Leave this folder alone
+during a run: the containers read it live.
 
 ## Read the score
 
