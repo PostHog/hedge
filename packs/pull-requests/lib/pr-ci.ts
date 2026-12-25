@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { ghEnv } from "../../../src/repo-env.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import type { CiResult, ProofIdentity } from "./proof.ts";
 
@@ -7,7 +8,7 @@ export type Run = (command: string[]) => { code: number; stdout: string; stderr:
 
 export const runIn = (cwd: string, env: Record<string, string | undefined>): Run => (command) => {
   try {
-    const child = Bun.spawnSync(command, { cwd, env: env as Record<string, string>, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawnSync(command, { cwd, env: (command[0] === "gh" ? ghEnv(env) : env) as Record<string, string>, stdout: "pipe", stderr: "pipe" });
     return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
   } catch (error) {
     return { code: 127, stdout: "", stderr: `${command[0]}: ${(error as Error).message}` };

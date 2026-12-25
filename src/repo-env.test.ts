@@ -1,17 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
-import { realpathSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnRunner } from "./adapters/run.ts";
 import { withoutRepoEnv } from "./repo-env.ts";
 import { realMachine } from "./setup/commands.ts";
+import { debugSettings, logsWhenDebugging } from "./testing/debug-gh.ts";
 import { isolateGit, spawnGit, tempDirs } from "./testing/git.ts";
 
 isolateGit();
 const temp = tempDirs();
-const hookEnv = ["GIT_DIR", "GIT_WORK_TREE"] as const;
-const saved = Object.fromEntries(hookEnv.map((name) => [name, process.env[name]]));
+const changed = ["GIT_DIR", "GIT_WORK_TREE", "PATH", "DEBUG", "GH_DEBUG"] as const;
+const saved = Object.fromEntries(changed.map((name) => [name, process.env[name]]));
 afterEach(() => {
-  for (const name of hookEnv) {
+  for (const name of changed) {
     if (saved[name] === undefined) delete process.env[name];
     else process.env[name] = saved[name];
   }
@@ -54,4 +55,19 @@ test("other commands keep the hook's repository", async () => {
   const command = ["sh", "-c", 'printf %s "$GIT_DIR"'];
   expect((await spawnRunner(command)).stdout).toBe(join(caller, ".git"));
   expect((await realMachine.exec(command)).stdout).toBe(join(caller, ".git"));
+});
+
+test.each(debugSettings)("gh answers Hedge without its debug log when the shell sets %o", async (debug) => {
+  const bin = temp.make("bin-");
+  const gh = join(bin, "gh");
+  writeFileSync(gh, `#!/bin/sh\n[ "$2" = user ] && { echo nora; exit 0; }\necho "gh: Not Found (HTTP 404)" >&2; exit 1\n`, { mode: 0o755 });
+  logsWhenDebugging(gh);
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, ...debug });
+
+  expect(await realMachine.exec(["gh", "api", "user"])).toEqual({ code: 0, stdout: "nora\n", output: "nora\n" });
+  expect((await realMachine.exec(["gh", "api", "missing"])).output).toBe("gh: Not Found (HTTP 404)\n");
+  expect(await spawnRunner(["gh", "api", "missing"])).toEqual({ code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)\n" });
+  const asked = await spawnRunner(["sh", "-c", "gh api user"]);
+  expect(asked.stdout).toBe("nora\n");
+  expect(asked.stderr).toContain("* Request to https://api.github.com/");
 });

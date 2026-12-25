@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { join } from "node:path";
 import { releaseCandidates } from "./release.ts";
 import { readNotice } from "./update.ts";
+import { debugSettings, logsWhenDebugging } from "./testing/debug-gh.ts";
 import { isolateGit, spawnGit, tempDirs } from "./testing/git.ts";
 import { spawnAsync } from "./testing/spawn.ts";
 
@@ -26,7 +27,7 @@ test.each([
   expect(releaseCandidates(tags, current, asked)).toEqual({ candidates: [...candidates], newerMajors: [...newerMajors] });
 });
 
-async function machine() {
+async function machine(shell: Record<string, string> = {}) {
   const root = temp.make("release-");
   const engine = join(root, "engine");
   const assets = join(root, "assets");
@@ -71,7 +72,7 @@ if [ -f "$file" ]; then cp "$file" "$5"; printf 200; else printf 404; fi`);
   const updateAt = async (cwd: string, ...args: string[]) => {
     const script = `import { main } from ${JSON.stringify(join(import.meta.dir, "cli.ts"))};
       process.exitCode = await main(${JSON.stringify(["update", ...args])}, { home: Bun.env.HOME, engineRoot: process.cwd(), env: {}, platform: "linux", print: console.log });`;
-    const { exitCode, stdout, stderr } = await spawnAsync([process.execPath, "-e", script], { cwd, env: { ...Bun.env, HOME: root, PATH: `${root}:${Bun.env.PATH}`, GH_HOST: "enterprise.example.invalid" } });
+    const { exitCode, stdout, stderr } = await spawnAsync([process.execPath, "-e", script], { cwd, env: { ...Bun.env, ...shell, HOME: root, PATH: `${root}:${Bun.env.PATH}`, GH_HOST: "enterprise.example.invalid" } });
     return { exitCode, output: stdout + stderr };
   };
   const applied = () => (existsSync(join(root, "applied")) ? readFileSync(join(root, "applied"), "utf8").split(" ")[0] : undefined);
@@ -224,6 +225,15 @@ test("a GitHub CLI without the signer flags stops the update and names the flag"
   writeFileSync(join(root, "old-gh"), "");
   expect(await update("--channel", "stable")).toMatchObject({ exitCode: 1, output: expect.stringContaining("unknown flag: --signer-digest") });
   expect(await git("rev-parse", "HEAD")).toBe(old);
+});
+
+test.each(debugSettings)("a refused signature names gh's error, not its debug log, when the shell sets %o", async (debug) => {
+  const { root, publish, update, start } = await machine(debug);
+  await publish("v1.2.0");
+  await start();
+  writeFileSync(join(root, "old-gh"), "");
+  logsWhenDebugging(join(root, "gh"));
+  expect((await update("--channel", "stable")).output).toContain("gh attestation verify failed. unknown flag: --signer-digest");
 });
 
 test("a machine stopped in the middle of its first signed update stays on signed releases", async () => {

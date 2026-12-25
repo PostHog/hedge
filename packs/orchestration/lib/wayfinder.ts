@@ -1,3 +1,5 @@
+import { runGh } from "../../pull-requests/lib/gh.ts";
+
 export type Blocker = { number: number; state: string; repository: string };
 export type IssueNode = {
   number: number; title: string; state: string; repository: string;
@@ -129,16 +131,9 @@ async function discussionPages(owner: string, repo: string, number: number): Pro
   return pages;
 }
 
-async function gh(args: string[]): Promise<string> {
-  const child = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  if (code) throw new Error(`gh ${args[0]} failed: ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 async function queryIssue<T>(query: string, owner: string, repo: string, number: number, cursor?: string | null): Promise<T> {
   const after = cursor ? ["-f", `cursor=${cursor}`] : [];
-  const response = JSON.parse(await gh(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `number=${number}`, ...after]));
+  const response = JSON.parse(await runGh(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `number=${number}`, ...after]));
   const issue = response.data?.repository?.issue as T | undefined;
   if (!issue) throw new Error(`No issue ${owner}/${repo}#${number}`);
   return issue;

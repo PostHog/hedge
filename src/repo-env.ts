@@ -26,7 +26,14 @@ export function promptlessGitEnv(env: Record<string, string | undefined> = Bun.e
 
 const namesItsRepository = ["-C", "clone"];
 
+/** The environment without gh's debug switches: gh logs to standard error, where Hedge reads its errors. */
+export function ghEnv(env: Record<string, string | undefined> = Bun.env): Record<string, string | undefined> {
+  const { DEBUG, GH_DEBUG, ...rest } = env;
+  return rest;
+}
+
 /** git -C <dir> and git clone name their repository, so a hook's repository must not override it. */
 export function envFor(command: string[], env: Record<string, string | undefined> = Bun.env) {
+  if (command[0] === "gh") return ghEnv(env);
   return command[0] === "git" && namesItsRepository.includes(command[1] ?? "") ? withoutRepoEnv(env) : env;
 }
