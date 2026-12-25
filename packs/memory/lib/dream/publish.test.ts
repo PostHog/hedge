@@ -424,6 +424,18 @@ test("publish pushes nothing while a changed note has lost a fact, and pushes on
   expect(mainOf(home, "show", "main:memory/tech/rule.md")).toContain("Shorter.");
 });
 
+test("publish refuses a commit that changes the quiz, also when the memory is the whole repo", async () => {
+  for (const subtree of ["memory", ""]) {
+    const { home, worktree } = await dreamWorktree();
+    commit(worktree, "Update: quiz", { "evals/memory-quiz.jsonl": "{}\n" });
+    const before = mainOf(home, "rev-parse", "main");
+    const { io, said } = quietIo(home, { git: realGit, env: { HEDGE_SETTINGS: JSON.stringify({ ...dreamSettings, "memory.subtree": subtree }) } });
+    expect(await dreamCommand(["publish", worktree], io)).toBe(1);
+    expect(said).toEqual(["Hedge dream: the commits change evals/memory-quiz.jsonl. The quiz grades the dream, so only the person changes it."]);
+    expect(mainOf(home, "rev-parse", "main")).toBe(before);
+  }
+});
+
 test("publish checks the facts again when main moved during the first check", async () => {
   const { home, laptop, worktree } = await dreamWorktree();
   commit(laptop, "memory: laptop", { "memory/copy.md": note("copy", {}, "The rule holds on every port.") });

@@ -8,6 +8,7 @@ import { budget, homeCheckouts, memoryRootIn } from "./budget.ts";
 import { check, type FactFinder, type FactReader } from "./check.ts";
 import { commitChange, commitUsage, parseChange } from "./commit.ts";
 import { publish } from "./publish.ts";
+import { quiz, type QuizModels } from "./quiz.ts";
 import { searchSessions } from "./search.ts";
 import { collect, collectedDir, dateOf, type DreamBoxes } from "./collect.ts";
 import { digestLines, dreamIsOn, dreamWorktrees, dreamPromptStart, dreamSessionsKey, localDigests, memoryCheckout, parseSince, redactDigest, sessionKeepDays, stateDir } from "./digest.ts";
@@ -27,6 +28,7 @@ export type DreamIo = {
   checker(): Checker;
   factReader(): FactReader;
   factFinder(): FactFinder;
+  quizModels(): QuizModels;
   launch(title: string, prompt: string): Promise<string>;
 };
 
@@ -43,6 +45,7 @@ const usage = `Usage:
   hedge dream commit "<Verb>: <name>" --why <text> --prevalence <text> --evidence <text> --topics <text> [--dropped "<fact id> <reason>"]... [--co-author <who>] <path>...
                                                         Commit the named memories and their index lines in the Dream's format
   hedge dream check <worktree>                          List each fact that the worktree's changed notes lost; exit 1 when one is lost without a reason
+  hedge dream quiz [<memory checkout>]                  Ask a model the questions of evals/memory-quiz.jsonl with the memory at hand, and print the score
   hedge dream publish <worktree>                        Check the facts, push a Dream worktree's commits to main, with the memory sync's guards, then remove the worktree
   hedge dream search <word>...
                                                         Find the sessions of the last 30 days that name every word`;
@@ -180,7 +183,7 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
     io.print(digestLines(io.home, io.self, parseSince(since, io.now()), io.now(), io.env));
     return 0;
   }
-  if (!command || !["collect", "analyze", "audit", "prepare", "run", "budget", "scorecard", "logs", "commit", "check", "publish", "search"].includes(command)) {
+  if (!command || !["collect", "analyze", "audit", "prepare", "run", "budget", "scorecard", "logs", "commit", "check", "quiz", "publish", "search"].includes(command)) {
     io.print(`${usage}\n`);
     return command === undefined || command === "help" || command === "--help" ? 0 : 2;
   }
@@ -210,6 +213,16 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
   }
   if (command === "publish") return publishWorktree(rest, io);
   const checkout = positional(rest) ?? memoryCheckout(io.home, io.env);
+  if (command === "quiz") {
+    try {
+      const top = await io.git(["-C", checkout, "rev-parse", "--show-toplevel"]);
+      if (top.code !== 0) throw new Error(`cannot find the memory repository of ${checkout}: ${top.stderr.trim()}`);
+      const answer = await quiz(top.stdout.trim(), { state, subtree: settingsOf(io.env)["memory.subtree"], now: io.now(), models: io.quizModels });
+      return io.print(answer.lines.join("\n")), answer.code;
+    } catch (error) {
+      return io.say(`Hedge dream: ${(error as Error).message}`), 1;
+    }
+  }
   if (command === "scorecard") {
     const memory = memoryRootIn(checkout, settingsOf(io.env)["memory.subtree"]);
     const git = async (gitArgs: string[]) => {

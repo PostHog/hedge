@@ -6,6 +6,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `hedge dream quiz` scores what your memory teaches
+
+- Put questions with checked answers in `evals/memory-quiz.jsonl` of your
+  memory repo. `hedge dream quiz` lets a model pick and read notes, answer, and
+  be graded against your keys. It prints the score, what became wrong since
+  the last run, and keys that nobody checked for 30 days.
+- The dream runs it on Mondays when the file exists. `hedge dream publish`
+  refuses a commit that changes the file, so the dream cannot grade itself.
+
 ### The dream proves that it lost no useful fact
 
 - `hedge dream check <worktree>` lists the facts that changed or deleted

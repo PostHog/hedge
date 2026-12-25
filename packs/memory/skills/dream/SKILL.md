@@ -117,6 +117,15 @@ the person reviews change by change and merges.
    check in **Fix** when wording cannot stop it; sharpen the index line of one
    that recurs unopened; delete one that nobody read.
 
+   When `<worktree>/evals/memory-quiz.jsonl` exists, on Mondays also run
+   `hedge dream quiz <worktree>`. It asks a model questions whose answers were
+   checked against code and docs, with this memory at hand. For each question
+   under **Newly wrong, twice**, open the notes it names and the question's
+   source. Repair the note or its index line when memory is wrong, missing the
+   fact, or hard to find. The quiz grades this dream: never change the quiz
+   file, and never copy a question or its key into a note. When the key looks
+   wrong or its check is over 30 days old, name it under **Needs your call**.
+
 6. **Check** that nothing useful got lost: run `hedge dream check <worktree>`.
    It lists the facts in the old text of each note you changed or deleted, and
    prints each one that the memory no longer states, with an id. For each:
@@ -163,7 +172,8 @@ the person reviews change by change and merges.
 
 9. **Report.** Write `dreams/<date>.md` with the body below and commit it
    last. Run `hedge dream check <worktree>` once more, and push only when it
-   exits 0. Then push the branch and open a draft PR on the memory repo titled
+   exits 0 and `git diff --stat origin/main...HEAD -- evals/memory-quiz.jsonl`
+   prints nothing. Then push the branch and open a draft PR on the memory repo titled
    `Dream <date>` with the same body:
    `gh pr create --draft --repo <memory.repo> --head dream/<date> --title "Dream <date>" --body-file dreams/<date>.md`.
    When no step made a change, open nothing. Number the changes in commit
@@ -185,8 +195,8 @@ the person reviews change by change and merges.
    </details>
    ```
 
-   On Mondays, the body starts with the scorecard's output, before the
-   sessions line. Done when the PR is open and its body reads in a minute:
+   On Mondays, the body starts with the scorecard's output and the quiz's
+   first line, before the sessions line. Done when the PR is open and its body reads in a minute:
    one line per item, no paragraphs.
 
 10. **Reply** with the PR link and the same body.
