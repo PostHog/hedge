@@ -12,3 +12,4 @@
 - A fake accepts only what the real dependency accepts.
 - Control the clock instead of waiting on real time.
 - Break the behaviour once and check that the test fails.
+- Before you fix a filter, redactor, validator or guard for one reported input, list every other form that input can take: letter case, separators, quoting, encoding, other names and other places it appears. Give each form a test.

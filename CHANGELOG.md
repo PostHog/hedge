@@ -6,6 +6,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The ledger guard says how to write a loop over folders
+
+- The ledger guard refuses a loop that repeats a `cd`, because it cannot tell
+  where the loop ends up. The refusal told agents to stop, so they did none of
+  the task. It now asks for each folder by name, a form the guard reads in
+  full. It refuses the same commands as before.
+- The coding guide asks for every form of an input before a fix to a filter,
+  redactor, validator or guard.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or
