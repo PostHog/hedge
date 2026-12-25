@@ -934,6 +934,12 @@ describe("the Base ledger guard on input it cannot read", () => {
     expect(reason).not.toContain("write each one out");
   });
 
+  test("asks for each folder by name when a loop never settles, before it reaches the folder limit", async () => {
+    const { home } = homeWithState();
+    const reason = await refusalOf(bash("while true; do pushd && cd .. && true; done", "/d".repeat(51)), "claude", home);
+    expect(reason).toContain("(too many directory changes). It cannot tell where a `cd` that a loop repeats ends up.");
+  });
+
   test("reads the form it asks for: 20 folders pass, and a guarded folder among them does not", async () => {
     const { home } = homeWithState();
     const folders = Array.from({ length: 20 }, (_, index) => `packages/p${index}`);
