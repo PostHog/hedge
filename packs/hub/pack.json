@@ -391,11 +391,6 @@
         "hub",
         "devbox"
       ],
-      "plans": [
-        "claude",
-        "codex",
-        "both"
-      ],
       "workflow": "own-account-balancing"
     },
     {
@@ -405,11 +400,6 @@
         "hub",
         "devbox"
       ],
-      "plans": [
-        "claude",
-        "codex",
-        "both"
-      ],
       "workflow": "own-account-balancing"
     },
     {
@@ -418,11 +408,6 @@
       "roles": [
         "hub",
         "devbox"
-      ],
-      "plans": [
-        "claude",
-        "codex",
-        "both"
       ],
       "workflow": "own-account-balancing"
     }
@@ -546,12 +531,7 @@
       "roles": [
         "hub"
       ],
-      "workflow": "own-account-balancing",
-      "plans": [
-        "claude",
-        "codex",
-        "both"
-      ]
+      "workflow": "own-account-balancing"
     },
     {
       "id": "cost-collect",
@@ -566,12 +546,7 @@
       "roles": [
         "hub"
       ],
-      "workflow": "own-account-balancing",
-      "plans": [
-        "claude",
-        "codex",
-        "both"
-      ]
+      "workflow": "own-account-balancing"
     },
     {
       "id": "cost-report",
@@ -589,12 +564,7 @@
       "roles": [
         "hub"
       ],
-      "workflow": "own-account-balancing",
-      "plans": [
-        "claude",
-        "codex",
-        "both"
-      ]
+      "workflow": "own-account-balancing"
     },
     {
       "id": "recover",
@@ -781,12 +751,7 @@
       "roles": [
         "hub"
       ],
-      "workflow": "own-account-balancing",
-      "plans": [
-        "claude",
-        "codex",
-        "both"
-      ]
+      "workflow": "own-account-balancing"
     },
     {
       "id": "claude-wrapper",
