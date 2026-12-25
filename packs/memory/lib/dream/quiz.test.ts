@@ -1,11 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
+import { symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { tempDirs } from "../../../../src/testing/git.ts";
+import { git, tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
 import { AnalystFailure } from "./analyze.ts";
 import { dreamCommand } from "./command.ts";
 import type { QuizModels } from "./quiz.ts";
-import { dreamNow, note, quietIo } from "./testing.ts";
+import { dreamNow, dreamSettings, note, quietIo, realGit } from "./testing.ts";
 
 const temp = tempDirs();
 afterAll(() => temp.cleanup());
@@ -14,6 +15,8 @@ const port = { id: "port", question: "Which port?", key: "4417", source: "server
 const flag = { id: "flag", question: "Which flag?", key: "--keep-order", source: "export.ts:9", verified: "2026-11-01", repo: "app" };
 const lines = (...items: object[]) => items.map((item) => `${JSON.stringify(item)}\n`).join("");
 const tasksIn = (input: string) => [...input.split("Tasks:\n")[1]!.matchAll(/^(\d+)\. (.*)$/gm)].map((match) => ({ n: Number(match[1]), text: match[2]! }));
+
+const envOf = (home: string) => ({ HEDGE_SETTINGS: JSON.stringify(dreamSettings), HEDGE_MEMORY_DIR: join(home, "linked-memory") });
 
 function memory(bank: string) {
   const home = temp.make("hedge-dream-quiz-");
@@ -25,19 +28,21 @@ function memory(bank: string) {
     "repo/memory/projects/app/flag.md": note("flag", {}, "Pass --keep-order."),
     "repo/private.md": "outside the memory",
   });
+  git(home, "init", "-q", join(home, "repo"));
+  const write = (text: string) => writeHome(home, { "repo/evals/memory-quiz.jsonl": text });
   const asked = { pick: [] as string[], answer: [] as string[], grade: [] as string[] };
-  const opens: Record<string, string[]> = { "Which port?": ["port.md"], "(in the repository app) Which flag?": ["projects/app/flag.md"] };
+  const opens: Record<string, string[]> = { "Which port?": ["port.md"], "(in the repository app) Which flag?": ["projects/app/../app/flag.md"] };
   const models: QuizModels = {
     pick: async (input) => (asked.pick.push(input), { picks: tasksIn(input).map(({ n, text }) => ({ n, files: opens[text] ?? [] })) }),
     answer: async (input) => (asked.answer.push(input), { answer: /4417|--keep-order/.exec(input)?.[0] ?? "I do not know." }),
     grade: async (input) => (asked.grade.push(input), { grades: [...input.matchAll(/^(\d+)\. Question: .*\nKey: (.*)\nAnswer: (.*)$/gm)].map(([, n, key, answer]) => ({ n: Number(n), correct: key === answer, reason: `said ${answer}` })) }),
   };
-  const run = async () => {
-    const { io, printed, said } = quietIo(home, { quizModels: () => models });
-    const code = await dreamCommand(["quiz", join(home, "repo")], io);
+  const run = async (...args: string[]) => {
+    const { io, printed, said } = quietIo(home, { git: realGit, env: { ...envOf(home) }, quizModels: () => models });
+    const code = await dreamCommand(["quiz", ...(args.length ? args : [join(home, "repo")])], io);
     return { code, out: [...printed, ...said].join("\n") };
   };
-  return { home, asked, opens, models, run };
+  return { home, write, asked, opens, models, run };
 }
 
 test("quiz answers each question from the notes that its own pick opened, with the repository's index at hand", async () => {
@@ -57,7 +62,8 @@ test("a picked path outside the memory, an index, and the sixth file are not ope
   const { home, asked, opens, run } = memory(lines(port));
   const extra = Array.from({ length: 5 }, (_, n) => `n${n}.md`);
   writeHome(home, Object.fromEntries(extra.map((path) => [`repo/memory/${path}`, note(path)])));
-  opens["Which port?"] = ["../private.md", "MEMORY.md", "gone.md", ...extra, "port.md"];
+  symlinkSync(join(home, "repo/private.md"), join(home, "repo/memory/linked.md"));
+  opens["Which port?"] = ["../private.md", "linked.md", "MEMORY.md", "gone.md", ...extra, "port.md"];
   const { out } = await run();
   expect(asked.answer[0]).not.toContain("outside the memory");
   expect(out).toContain(`Opened: ${extra.join(", ")}. Source: server.ts:3`);
@@ -95,7 +101,7 @@ test("a model that fails or leaves out a question gives no score, and the next r
   await run();
   const { grade } = models;
   models.grade = async () => ({ grades: [] });
-  expect(await run()).toEqual({ code: 1, out: "The quiz did not finish: the grade left out a question. Run it again." });
+  expect(await run()).toEqual({ code: 1, out: "The quiz did not finish: the grade did not name each question once. Run it again." });
   models.grade = async () => { throw new AnalystFailure("timed out"); };
   expect((await run()).code).toBe(1);
   models.grade = grade;
@@ -113,4 +119,32 @@ test("quiz names the line of a question it cannot use, and asks nothing", async 
 
 test("quiz says when the memory repo has no questions", async () => {
   expect((await memory("\n").run()).out).toContain("holds no question.");
+});
+
+test("without a path, quiz finds the questions from the linked memory folder", async () => {
+  const { home, run } = memory(lines(port));
+  symlinkSync(join(home, "repo/memory"), join(home, "linked-memory"));
+  const { io, printed } = quietIo(home, { git: realGit, env: envOf(home), quizModels: () => { throw new Error("asked"); } });
+  expect(await dreamCommand(["quiz"], io)).toBe(1);
+  expect(printed).toEqual([]);
+  expect((await run(join(home, "linked-memory"))).out).toBe("Memory quiz: 1 of 1 (100%) right.");
+});
+
+test("the answering model learns which repository the question is about", async () => {
+  const { asked, run } = memory(lines(flag));
+  await run();
+  expect(asked.answer[0]).toEndWith("Task: (in the repository app) Which flag?");
+});
+
+test("a question with a corrected key has no earlier answer to compare with", async () => {
+  const { write, run } = memory(lines(port));
+  await run();
+  write(lines({ ...port, key: "80" }));
+  expect((await run()).out).toBe("Memory quiz: 0 of 1 (0%) right.\nAlso wrong:\n- port: said 4417 Opened: port.md. Source: server.ts:3");
+});
+
+test("two grades for one question give no score", async () => {
+  const { models, run } = memory(lines(port));
+  models.grade = async () => ({ grades: [{ n: 0, correct: false, reason: "" }, { n: 0, correct: true, reason: "" }] });
+  expect((await run()).code).toBe(1);
 });

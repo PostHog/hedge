@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, join, posix } from "node:path";
 import { failureOf, type Ask } from "./analyze.ts";
-import { isIndex, markdownFiles, memoryRootIn } from "./budget.ts";
+import { isIndex, memoryRootIn } from "./budget.ts";
+import { notesForModels, pool } from "./library.ts";
 
 type Question = { id: string; question: string; key: string; source: string; verified: string; repo?: string };
 type Picks = { picks: { n: number; files: string[] }[] };
@@ -51,23 +53,11 @@ function questionsIn(text: string): Question[] {
     }
     for (const field of ["id", "question", "key", "source", "verified"] as const) if (typeof item[field] !== "string" || !item[field]) throw new Error(`${where} has no ${field}`);
     if (Number.isNaN(Date.parse(item.verified!))) throw new Error(`${where} has no date in verified`);
-    if (item.repo !== undefined && !/^[\w.-]+$/.test(item.repo)) throw new Error(`${where} has a repo that is not a folder name`);
+    if (item.repo !== undefined && (typeof item.repo !== "string" || !item.repo || item.repo === ".." || basename(item.repo) !== item.repo)) throw new Error(`${where} has a repo that is not a folder name`);
     if (seen.has(item.id!)) throw new Error(`${where} repeats the id ${item.id}`);
     seen.add(item.id!);
     return [item as Question];
   });
-}
-
-async function pool<Item, Out>(items: Item[], work: (item: Item) => Promise<Out>): Promise<Out[]> {
-  const out: Out[] = [];
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, async () => {
-    while (next < items.length) {
-      const at = next++;
-      out[at] = await work(items[at]!);
-    }
-  }));
-  return out;
 }
 
 const chunks = <Item>(items: Item[]) => Array.from({ length: Math.ceil(items.length / batch) }, (_, at) => items.slice(at * batch, (at + 1) * batch));
@@ -75,34 +65,36 @@ const numbered = (items: string[]) => items.map((item, n) => `${n}. ${item}`).jo
 
 function byNumber<Row extends { n: number }>(rows: Row[], size: number, step: string): Row[] {
   const found = new Map(rows.map((row) => [row.n, row]));
+  if (rows.length !== size) throw new Error(`the ${step} did not name each question once`);
   return Array.from({ length: size }, (_, n) => {
     const row = found.get(n);
-    if (!row) throw new Error(`the ${step} left out a question`);
+    if (!row) throw new Error(`the ${step} did not name each question once`);
     return row;
   });
 }
 
 async function sit(questions: Question[], root: string, dir: string, models: QuizModels): Promise<Result[]> {
-  const notes = new Map(markdownFiles(root).map((path) => [relative(root, path), path]));
-  const read = (path: string) => readFileSync(notes.get(path)!, "utf8");
+  const task = ({ question, repo }: Question) => `${repo ? `(in the repository ${repo}) ` : ""}${question}`;
+  const notes = notesForModels(root);
   const indexOf = (group: Question[]) => ["MEMORY.md", ...new Set(group.flatMap(({ repo }) => repo ? [`projects/${repo}/INDEX.md`] : []))]
-    .filter((path) => notes.has(path)).map((path) => `=== ${path} ===\n${read(path)}`).join("\n\n");
-  const picked = (await pool(chunks(questions), async (group) => {
-    const task = ({ question, repo }: Question) => `${repo ? `(in the repository ${repo}) ` : ""}${question}`;
+    .filter((path) => notes.has(path)).map((path) => `=== ${path} ===\n${notes.get(path)}`).join("\n\n");
+  const picked = (await pool(jobs, chunks(questions), async (group) => {
     const { picks } = await models.pick(`Index:\n${indexOf(group)}\n\nTasks:\n${numbered(group.map(task))}`, dir);
     return byNumber(picks, group.length, "pick").map(({ files }, n) => ({
-      question: group[n]!, files: [...new Set(files)].filter((path) => notes.has(path) && !isIndex(path)).slice(0, mostFiles),
+      question: group[n]!, files: [...new Set(files.map((path) => posix.normalize(path)))].filter((path) => notes.has(path) && !isIndex(path)).slice(0, mostFiles),
     }));
   })).flat();
-  const answered = await pool(picked, async (item) => ({
-    ...item, ...(await models.answer(`${item.files.map((path) => `=== ${path} ===\n${read(path)}\n\n`).join("")}Task: ${item.question.question}`, dir)),
+  const answered = await pool(jobs, picked, async (item) => ({
+    ...item, ...(await models.answer(`${item.files.map((path) => `=== ${path} ===\n${notes.get(path)}\n\n`).join("")}Task: ${task(item.question)}`, dir)),
   }));
-  return (await pool(chunks(answered), async (group) => {
+  return (await pool(jobs, chunks(answered), async (group) => {
     const { grades } = await models.grade(numbered(group.map(({ question, answer }) => `Question: ${question.question}\nKey: ${question.key}\nAnswer: ${answer}`)), dir);
     return byNumber(grades, group.length, "grade").map(({ correct, reason }, n) => ({ question: group[n]!.question, files: group[n]!.files, correct, reason }));
   })).flat();
 }
 
+// A corrected key or a reworded question is another question, so it has no earlier answer to compare with.
+const printOf = ({ question, key, repo }: Question) => createHash("sha256").update(JSON.stringify([question, key, repo ?? ""])).digest("hex");
 const readRuns = (path: string): Run[] => existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Run[] : [];
 const share = (right: number, all: number) => `${right} of ${all} (${Math.round((right / all) * 100)}%)`;
 
@@ -121,14 +113,14 @@ export async function quiz(checkout: string, io: QuizIo): Promise<{ code: number
   let again: Result[];
   try {
     results = await sit(questions, root, io.state, models);
-    again = await sit(results.filter(({ question, correct }) => !correct && last?.correct[question.id]).map(({ question }) => question), root, io.state, models);
+    again = await sit(results.filter(({ question, correct }) => !correct && last?.correct[printOf(question)]).map(({ question }) => question), root, io.state, models);
   } catch (error) {
     return { code: 1, lines: [`The quiz did not finish: ${failureOf(error)}. Run it again.`] };
   }
   const right = results.filter(({ correct }) => correct).length;
-  writeFileSync(history, JSON.stringify([...runs, { at: new Date(io.now).toISOString(), correct: Object.fromEntries(results.map(({ question, correct }) => [question.id, correct])) }].slice(-keptRuns)), { mode: 0o600 });
+  writeFileSync(history, JSON.stringify([...runs, { at: new Date(io.now).toISOString(), correct: Object.fromEntries(results.map(({ question, correct }) => [printOf(question), correct])) }].slice(-keptRuns)), { mode: 0o600 });
   const fell = new Set(again.filter(({ correct }) => !correct).map(({ question }) => question.id));
-  const shared = last ? results.filter(({ question }) => question.id in last.correct) : [];
+  const shared = last ? results.filter(({ question }) => printOf(question) in last.correct) : [];
   const line = ({ question, files, reason }: Result) => `- ${question.id}: ${reason.replace(/\s+/g, " ").trim()} Opened: ${files.join(", ") || "nothing"}. Source: ${question.source}`;
   const wrong = results.filter(({ correct }) => !correct);
   const group = (title: string, items: Result[]) => items.length ? [`${title}:`, ...items.map(line)] : [];
@@ -136,7 +128,7 @@ export async function quiz(checkout: string, io: QuizIo): Promise<{ code: number
   return {
     code: 0,
     lines: [
-      `Memory quiz: ${share(right, results.length)} right.${shared.length ? ` The same ${shared.length} questions on ${last!.at.slice(0, 10)}: ${share(shared.filter(({ question }) => last!.correct[question.id]).length, shared.length)}, now ${share(shared.filter(({ correct }) => correct).length, shared.length)}.` : ""}`,
+      `Memory quiz: ${share(right, results.length)} right.${shared.length ? ` The same ${shared.length} questions on ${last!.at.slice(0, 10)}: ${share(shared.filter(({ question }) => last!.correct[printOf(question)]).length, shared.length)}, now ${share(shared.filter(({ correct }) => correct).length, shared.length)}.` : ""}`,
       ...group("Newly wrong, twice", wrong.filter(({ question }) => fell.has(question.id))),
       ...group("Also wrong", wrong.filter(({ question }) => !fell.has(question.id))),
       ...(stale.length ? [`Key not checked for ${staleDays} days: ${stale.join(", ")}`] : []),
