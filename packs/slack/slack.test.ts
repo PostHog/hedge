@@ -220,7 +220,7 @@ describe("hedge slack-trigger run", () => {
       await deps.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
       return async () => (stop.abort(), await running);
     };
-    const mention = (ts: string) => router.slack.send(mentionIn(person.team, person.user, { channel: "C1", ts, event_ts: String(router.clock.now() / 1000) }));
+    const mention = (ts: string) => router.slack.send(mentionIn(person.team, person.user, { channel: "C1", ts, event_ts: (router.clock.now() / 1000).toFixed(6) }));
     return { router, slack, home, deps, env, mark, markAt, mention, replies, start };
   }
 

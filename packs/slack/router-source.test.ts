@@ -732,10 +732,16 @@ describe("the hub's marks through the router", () => {
     const home = temp.make("home-");
     const events = { Ev1: reaction("100.1").event, Ev2: reaction("100.2").event };
     const event = (id: keyof typeof events) => ({ type: "event", id, team: person.team, event: events[id] });
+    const log = watchedLog();
     let claims = 0;
     const router = scripted((frame, send) => {
       if (frame.type === "hello") send({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
-      if (frame.type === "proof") [{ type: "ready", claims: true }, event(router.opened() === 1 ? "Ev1" : "Ev2")].forEach(send);
+      if (frame.type === "proof") {
+        send({ type: "ready", claims: true });
+        // Sent before Ev1 has started, Ev2 would wait for the minute, which never comes here.
+        if (router.opened() === 1) send(event("Ev1"));
+        else void log.until((lines) => lines.some((line) => line.includes("C1:100.1:message: started"))).then(() => send(event("Ev2")));
+      }
       if (frame.type === "claim" && ++claims === 1) void scriptedPairing(home, router.router).then(() => send({ type: "claimed", id: frame.id, granted: true }));
       else if (frame.type === "claim") send({ type: "claimed", id: frame.id, granted: true });
     });
@@ -744,16 +750,16 @@ describe("the hub's marks through the router", () => {
       { user: person.user, ts: "100.2", text: "search is slow", reactions: [{ name: "t3code", users: [person.user] }] },
     ]);
     await scriptedPairing(home, router.router);
-    const log = watchedLog();
     const { deps, stop, launched } = onDeps(home, clockRouter, slack.base, log);
     const running = listen(deps);
-    await router.until(() => router.heard.filter((frame) => frame.type === "ack").length === 2);
+    const failedSend = (line: string) => line.includes("C1:100.2:message: send failed: T3 is not running on this machine");
+    await Promise.all([router.until(() => router.heard.filter((frame) => frame.type === "ack").length === 2), log.until((lines) => lines.some(failedSend))]);
     stop.abort();
     await running;
 
     expect(router.heard.filter((frame) => ["hello", "claim", "ack"].includes(frame.type)).map((frame) => (frame.type === "hello" ? "hello" : `${frame.type} ${frame.id}`))).toEqual(["hello", "claim Ev1", "ack Ev1", "hello", "claim Ev2", "ack Ev2"]);
     expect(launched).toHaveLength(1);
-    expect(log.lines.filter((line) => line.includes("C1:100.2:message: send failed: T3 is not running on this machine"))).toHaveLength(1);
+    expect(log.lines.filter(failedSend)).toHaveLength(1);
   });
 
   test("a claim in flight when the minute finds a new pairing still starts the mark once the router grants it, while the old connection takes no new claim and then closes", async () => {

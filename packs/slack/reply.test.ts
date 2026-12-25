@@ -1388,7 +1388,7 @@ describe("a reply from a T3 thread through the real router", () => {
     expect((await rig.router.slack.interact(homeClick(person.team, person.user, "on", "1700000001.000001"))).status).toBe(200);
     await rig.until((lines) => lines.some((line) => line.endsWith("replies from T3 threads in Slack are on")));
     const mark = thread.mention ? mention : reaction;
-    await rig.router.slack.send(mark(String(rig.router.clock.now() / 1000), thread.ts));
+    await rig.router.slack.send(mark((rig.router.clock.now() / 1000).toFixed(6), thread.ts));
     await rig.until((lines) => lines.some((line) => line.includes(": started thread-1")));
     return { ...rig, token: tokenIn(rig.prompts[0]!) };
   }
@@ -1579,7 +1579,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
   test("a thread started while visible replies are off gets no token and no reply section", async () => {
     const rig = await hub();
-    await rig.router.slack.send(reaction(String(rig.router.clock.now() / 1000)));
+    await rig.router.slack.send(reaction((rig.router.clock.now() / 1000).toFixed(6)));
     await rig.until((lines) => lines.some((line) => line.includes(": started thread-1")));
 
     expect(rig.prompts.map((prompt) => prompt.includes("slack-reply"))).toEqual([false]);
@@ -1598,7 +1598,7 @@ describe("a reply from a T3 thread through the real router", () => {
     expect(await send(first, "Checkout fixed")).toBe(0);
 
     slackApi.threadReply(followUpTs, ts);
-    await rig.router.slack.send(mention(String(clock.now() / 1000), followUpTs, ts));
+    await rig.router.slack.send(mention((clock.now() / 1000).toFixed(6), followUpTs, ts));
     await rig.until((lines) => lines.some((line) => line.includes(": sent a follow-up to thread-1")));
     const second = tokenFile(rig.prompts[1]!.match(/Your reply token is ([0-9a-f]{64})\./)![1]!);
     expect(await send(second, "Checking the cart", "status")).toBe(0);
