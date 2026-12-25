@@ -10,10 +10,12 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 - The shell guards refused a `gh` call when a search pattern, a title or a
   message in the same command held a word such as `env`, `exec`, `sudo` or
-  `HOME`. They now read such a word as text when every command in the call
-  only prints, searches, or runs a known `git` or `gh` command.
-- Any other call with such a word is still refused. The refusal names the
-  word, the part of the call that holds it, and the command that may do more.
+  `HOME`. They now read such a word as text when the whole command is plain
+  words, quoted strings and separators, and only prints, searches, or runs a
+  known `git` or `gh` command.
+- Any other command with such a word is still refused, also a harmless one with
+  a variable, a redirect or a here-document. The refusal names the word and
+  says to run `gh` in a call of its own.
 
 ### A merged PR keeps its proof receipt
 
