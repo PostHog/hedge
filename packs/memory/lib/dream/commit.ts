@@ -5,18 +5,19 @@ import { onceMoreOnSigningTimeout, signingTimedOut } from "./signing.ts";
 
 type Git = (...args: string[]) => Promise<Result>;
 type Hunk = { start: number; count: number; removed: string[]; added: string[] };
-export type MemoryChange = { subject: string; why: string; prevalence: string; evidence: string; topics: string; coAuthor?: string; paths: string[] };
+export type MemoryChange = { subject: string; why: string; prevalence: string; evidence: string; topics: string; dropped: string[]; coAuthor?: string; paths: string[] };
 export type Committed = { code: number; message: string };
 
-export const commitUsage = 'Usage: hedge dream commit "<Verb>: <memory name>" --why <text> --prevalence <text> --evidence <text> --topics <text> [--co-author "<name> <email>"] <path>...';
+export const commitUsage = 'Usage: hedge dream commit "<Verb>: <memory name>" --why <text> --prevalence <text> --evidence <text> --topics <text> [--dropped "<fact id> <reason>"]... [--co-author "<name> <email>"] <path>...';
 
 const recordFlags = ["--why", "--prevalence", "--evidence", "--topics"];
-const valueFlags = [...recordFlags, "--co-author"];
+const valueFlags = [...recordFlags, "--dropped", "--co-author"];
 const indexFile = /(^|\/)(MEMORY|INDEX)\.md$/;
 
 export function parseChange(args: string[]): MemoryChange | undefined {
   const values = new Map<string, string>();
   const positionals: string[] = [];
+  const dropped: string[] = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
     if (!valueFlags.includes(arg)) {
@@ -26,18 +27,20 @@ export function parseChange(args: string[]): MemoryChange | undefined {
     }
     const value = args[++index];
     if (value === undefined || /[\r\n]/.test(value)) return undefined;
-    values.set(arg, value.trim());
+    if (arg !== "--dropped") values.set(arg, value.trim());
+    else if (/^\S+#\d+ \S/.test(value)) dropped.push(value.trim());
+    else return undefined;
   }
   const [subject, ...paths] = positionals;
   const [why, prevalence, evidence, topics] = recordFlags.map((flag) => values.get(flag));
   if (!subject || !/^[A-Z][a-z]+: \S/.test(subject) || /[\r\n]/.test(subject) || !paths.length) return undefined;
   if (!why || !prevalence || !evidence || !topics) return undefined;
-  return { subject, why, prevalence, evidence, topics, coAuthor: values.get("--co-author") || undefined, paths };
+  return { subject, why, prevalence, evidence, topics, dropped, coAuthor: values.get("--co-author") || undefined, paths };
 }
 
 function messageOf(change: MemoryChange) {
   const trailer = change.coAuthor ? ["", `Co-Authored-By: ${change.coAuthor}`] : [];
-  return [change.subject, "", change.why, `Prevalence: ${change.prevalence}`, `Evidence: ${change.evidence}`, `Topics: ${change.topics}`, ...trailer, ""].join("\n");
+  return [change.subject, "", change.why, `Prevalence: ${change.prevalence}`, `Evidence: ${change.evidence}`, `Topics: ${change.topics}`, ...change.dropped.map((fact) => `Dropped: ${fact}`), ...trailer, ""].join("\n");
 }
 
 function hunksOf(diff: string): Hunk[] {

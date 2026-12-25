@@ -235,7 +235,7 @@ test("commit reports success when Git timed out after the commit landed, and mak
 
 test("commit without its subject, a record line, or a path prints its usage and exits 2", async () => {
   const { dream } = await memoryWorktree();
-  const usage = "Usage: hedge dream commit \"<Verb>: <memory name>\" --why <text> --prevalence <text> --evidence <text> --topics <text> [--co-author \"<name> <email>\"] <path>...";
+  const usage = "Usage: hedge dream commit \"<Verb>: <memory name>\" --why <text> --prevalence <text> --evidence <text> --topics <text> [--dropped \"<fact id> <reason>\"]... [--co-author \"<name> <email>\"] <path>...";
   const cases = [
     [...record, "memory/tech/rule.md"],
     ["rule", ...record, "memory/tech/rule.md"],

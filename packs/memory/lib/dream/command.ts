@@ -5,6 +5,7 @@ import { quote, readRole, remoteHedge } from "../../../hub/lib/machine.ts";
 import { analyze, render, type Analyst } from "./analyze.ts";
 import { audit, type Checker } from "./audit.ts";
 import { budget, homeCheckouts, memoryRootIn } from "./budget.ts";
+import { check, type FactFinder, type FactReader } from "./check.ts";
 import { commitChange, commitUsage, parseChange } from "./commit.ts";
 import { publish } from "./publish.ts";
 import { searchSessions } from "./search.ts";
@@ -24,6 +25,8 @@ export type DreamIo = {
   git(args: string[]): Promise<Result>;
   analyst(): Analyst;
   checker(): Checker;
+  factReader(): FactReader;
+  factFinder(): FactFinder;
   launch(title: string, prompt: string): Promise<string>;
 };
 
@@ -37,12 +40,14 @@ const usage = `Usage:
   hedge dream budget [<memory checkout>] [--json]       Check the memory size limits; exit 1 when one fails
   hedge dream scorecard [<memory checkout>]             On the hub: print the memory scorecard
   hedge dream logs [--since 7d]                         Print this machine's Dream sessions, for the deep dream
-  hedge dream commit "<Verb>: <name>" --why <text> --prevalence <text> --evidence <text> --topics <text> [--co-author <who>] <path>...
+  hedge dream commit "<Verb>: <name>" --why <text> --prevalence <text> --evidence <text> --topics <text> [--dropped "<fact id> <reason>"]... [--co-author <who>] <path>...
                                                         Commit the named memories and their index lines in the Dream's format
-  hedge dream publish <worktree>                        Push a Dream worktree's commits to main, with the memory sync's guards, then remove the worktree
+  hedge dream check <worktree>                          List each fact that the worktree's changed notes lost; exit 1 when one is lost without a reason
+  hedge dream publish <worktree>                        Check the facts, push a Dream worktree's commits to main, with the memory sync's guards, then remove the worktree
   hedge dream search <word>...
                                                         Find the sessions of the last 30 days that name every word`;
 const searchUsage = "Usage: hedge dream search <word>...";
+const checkUsage = "Usage: hedge dream check <worktree>";
 const publishUsage = "Usage: hedge dream publish <worktree>";
 
 const memoryRefusal = "Dream needs the Memory pack: turn it on, then run hedge apply";
@@ -103,11 +108,19 @@ async function search(args: string[], io: DreamIo): Promise<number> {
   return answer.code;
 }
 
+async function checkWorktree(worktree: string, io: DreamIo) {
+  try {
+    return await check(worktree, { state: stateDir(io.home, io.env), subtree: settingsOf(io.env)["memory.subtree"], git: io.git, reader: io.factReader, finder: io.factFinder });
+  } catch (error) {
+    return { code: 1, lines: [`Hedge dream: check failed: ${(error as Error).message}`] };
+  }
+}
+
 async function publishWorktree(args: string[], io: DreamIo): Promise<number> {
   const worktree = positional(args);
   if (!worktree) return io.say(publishUsage), 2;
   const subtree = settingsOf(io.env)["memory.subtree"];
-  const answer = await publish(worktree, typeof subtree === "string" ? subtree.replace(/^\/+|\/+$/g, "") : "", memoryCheckout(io.home, io.env), dreamWorktrees(io.home), io.git);
+  const answer = await publish(worktree, typeof subtree === "string" ? subtree.replace(/^\/+|\/+$/g, "") : "", memoryCheckout(io.home, io.env), dreamWorktrees(io.home), io.git, () => checkWorktree(worktree, io));
   (answer.code ? io.say : io.print)(`Hedge dream: ${answer.message}`);
   return answer.code;
 }
@@ -167,7 +180,7 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
     io.print(digestLines(io.home, io.self, parseSince(since, io.now()), io.now(), io.env));
     return 0;
   }
-  if (!command || !["collect", "analyze", "audit", "prepare", "run", "budget", "scorecard", "logs", "commit", "publish", "search"].includes(command)) {
+  if (!command || !["collect", "analyze", "audit", "prepare", "run", "budget", "scorecard", "logs", "commit", "check", "publish", "search"].includes(command)) {
     io.print(`${usage}\n`);
     return command === undefined || command === "help" || command === "--help" ? 0 : 2;
   }
@@ -189,6 +202,12 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
   if (command === "logs") return logs(rest, io);
   if (command === "search") return search(rest, io);
   if (command === "commit") return commitMemory(rest, io);
+  if (command === "check") {
+    const worktree = positional(rest);
+    if (!worktree) return io.say(checkUsage), 2;
+    const answer = await checkWorktree(worktree, io);
+    return io.print(answer.lines.join("\n")), answer.code;
+  }
   if (command === "publish") return publishWorktree(rest, io);
   const checkout = positional(rest) ?? memoryCheckout(io.home, io.env);
   if (command === "scorecard") {

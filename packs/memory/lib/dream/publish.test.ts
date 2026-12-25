@@ -407,3 +407,18 @@ test("publish to a memory repo with no main yet says the memory sync creates it"
 
   expect(said).toEqual(["Hedge dream: the memory repo has no main yet. Run hedge memory-sync to create it, then publish again."]);
 });
+
+test("publish pushes nothing while a changed note has lost a fact, and pushes once its reason is committed", async () => {
+  const { home, worktree } = await dreamWorktree();
+  commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
+  const before = mainOf(home, "rev-parse", "main");
+  const { io, said } = quietIo(home, { git: realGit, factReader: () => async () => ({ facts: [{ fact: "The rule holds.", source: "A fact." }] }), factFinder: () => async () => ({ places: [] }) });
+
+  expect(await dreamCommand(["publish", worktree], io)).toBe(1);
+  expect(said.join("\n")).toContain("Lost: tech/rule#1: The rule holds.");
+  expect(mainOf(home, "rev-parse", "main")).toBe(before);
+
+  git(worktree, "-c", "commit.gpgsign=false", "commit", "-q", "--amend", "-m", "Condense: rule\n\nDropped: tech/rule#1 the code shows it is gone");
+  expect(await dreamCommand(["publish", worktree], io)).toBe(0);
+  expect(mainOf(home, "show", "main:memory/tech/rule.md")).toContain("Shorter.");
+});
