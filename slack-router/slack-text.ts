@@ -12,7 +12,6 @@ export type PostLink = { url: string; label: string };
 export type EphemeralPart = { text: string } | PostLink;
 
 const controlCharacters = /[\x00-\x1f\x7f]/g;
-const formatCharacters = /\p{Cf}/gu;
 const githubRepositoryPage = /^\/[^/]+\/[^/]+\/(?:(?:issues|pull|actions\/runs)\/\d+(?:\/|$)|(?:commit|blob|tree|compare)\/[^/])/;
 const unsafeInLink = /[\x00-\x1f\x7f<>|\s]/;
 const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
@@ -21,8 +20,6 @@ const dnsName = new RegExp(`^(?:${dnsLabel}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])
 export const isDnsHostname = (value: string) => value.length <= 253 && dnsName.test(value);
 
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-
-const shownPartOf = (label: string) => label.replace(controlCharacters, "").replace(formatCharacters, " ");
 
 const formatCharacter = /\p{Cf}/u;
 export const fixedLinkLabel = "Open link";
@@ -78,7 +75,6 @@ type Found = { token: Token; end: number };
 type PostState = { allowsLink: LinkCheck; links: number; linkLimit: number; mentions: Set<string>; onLink?: (raw: string, href: string) => void };
 
 const userMention = /^@[UW][A-Z0-9]{8,15}$/;
-const isUserMention = (inner: string) => userMention.test(inner);
 const httpsPrefix = /^https:\/\//i;
 const wordBeforeLink = /[A-Za-z0-9_[<]/;
 const whiteSpace = /\s/;

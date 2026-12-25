@@ -12,11 +12,7 @@ export function optionalStringSetting(key: string, env: Env = Bun.env): string |
   return resolvedSettings(env)[key] === undefined ? undefined : stringSetting(key, env);
 }
 
-export function booleanSetting(key: string, env: Env = Bun.env): boolean {
-  return typed(key, "boolean", env) as boolean;
-}
-
-function typed(key: string, type: "number" | "string" | "boolean", env: Env) {
+function typed(key: string, type: "number" | "string", env: Env) {
   const value = resolvedSettings(env)[key];
   if (value === undefined) throw new Error(`setting ${key} is not declared by an enabled pack`);
   if (typeof value !== type) throw new Error(`setting ${key} is a ${typeof value}, not a ${type}`);

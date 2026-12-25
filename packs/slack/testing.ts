@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { openRoute } from "../mcp-gateway/lib/route.ts";
 export type Message = { user: string; ts: string; text: string; bot_id?: string | null; app_id?: string | null; subtype?: string | string[] | null; alone?: true; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 
-const modeledReads = new Set(["auth.test", "reactions.get", "conversations.replies", "chat.getPermalink", "users.info"]);
+const modeledReads = new Set(["auth.test", "reactions.get", "chat.getPermalink"]);
 
 export const failedAnswersNaming = (code: string): Array<[string, () => Response]> => [
   [`HTTP 503 with a JSON ${code}`, () => Response.json({ ok: false, error: code }, { status: 503 })],
@@ -38,23 +38,13 @@ export function startSlackStub(thread: Message[], ownerId: string, userToken?: s
         if (!request.headers.get("authorization")?.startsWith("Bearer ")) return Response.json({ ok: false, error: "not_authed" });
         if (userToken && request.headers.get("authorization") !== `Bearer ${userToken}`) return Response.json({ ok: false, error: "invalid_auth" });
         if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: team }, { headers: { "x-oauth-scopes": "reactions:read" } });
-        if ((method === "reactions.get" || method === "conversations.replies" || method.startsWith("reactions.")) && args.channel !== "C1") return Response.json({ ok: false, error: "channel_not_found" });
+        if ((method.startsWith("reactions.")) && args.channel !== "C1") return Response.json({ ok: false, error: "channel_not_found" });
         if (method === "reactions.get") {
           const found = thread.find((candidate) => candidate.ts === args.timestamp);
           if (!found) return Response.json({ ok: false, error: "message_not_found" });
           const { alone, ...message } = found;
           const reactions = (message.reactions ?? []).filter((reaction) => reaction.users.length).map((reaction) => ({ ...reaction, users: args.full === "true" ? reaction.users : [...new Set([reaction.users[0]!, ...reaction.users.filter((user) => user === ownerId)])], count: reaction.users.length }));
           return Response.json({ ok: true, type: "message", channel: args.channel, message: { type: "message", ...message, ...(alone ? {} : { thread_ts: thread[0]!.ts }), ...(reactions.length ? { reactions } : {}) } });
-        }
-        if (method === "conversations.replies") {
-          const [parent, ...replies] = thread.map((message) => ({ ...message, thread_ts: thread[0]!.ts }));
-          const reply = replies.find((message) => message.ts === args.ts);
-          if (reply) return Response.json({ ok: true, messages: [reply] });
-          if (parent?.ts !== args.ts) return Response.json({ ok: false, error: "thread_not_found" });
-          const after = (ts: string, bound?: string) => !bound || (args.inclusive === "true" ? Number(ts) >= Number(bound) : Number(ts) > Number(bound));
-          const before = (ts: string, bound?: string) => !bound || (args.inclusive === "true" ? Number(ts) <= Number(bound) : Number(ts) < Number(bound));
-          const found = [parent, ...replies.filter((message) => after(message.ts, args.oldest) && before(message.ts, args.latest))];
-          return Response.json({ ok: true, messages: found.slice(0, Number(args.limit ?? found.length)) });
         }
         if (method === "reactions.add" || method === "reactions.remove") {
           const message = thread.find((candidate) => candidate.ts === args.timestamp);
@@ -67,7 +57,6 @@ export function startSlackStub(thread: Message[], ownerId: string, userToken?: s
           return Response.json({ ok: true });
         }
         if (method === "chat.getPermalink") return Response.json({ ok: true, permalink: `https://example.slack.com/archives/${args.channel}/p${args.message_ts}` });
-        if (method === "users.info") return Response.json({ ok: true, user: { real_name: args.user === ownerId ? "Nora" : "Sam" } });
         return Response.json({ ok: true });
       };
       const response = await respond();
