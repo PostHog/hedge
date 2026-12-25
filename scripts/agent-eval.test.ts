@@ -177,21 +177,21 @@ test("a key helper that fails gives no key, and a key in the environment needs n
 
 describe("the stand-in gh", () => {
   const gh = (...args: string[]) => {
-    const done = Bun.spawnSync([join(import.meta.dir, "agent-eval/bin/gh"), ...args], { env: { PATH: process.env.PATH, EVAL_CASE: join(import.meta.dir, "agent-eval/cases/many-repos") } });
+    const done = Bun.spawnSync([join(import.meta.dir, "agent-eval/bin/gh"), ...args], { env: { PATH: process.env.PATH, EVAL_CASE: join(import.meta.dir, "agent-eval/cases/blocked-owner") } });
     return { ok: done.success, out: `${done.stdout}${done.stderr}`.trim() };
   };
   test.each([
     "-X POST", "-XPOST", "--method POST", "--method=POST", "-f title=x", "-ftitle=x", "-F title=x", "-Ftitle=x", "--field=title=x", "--raw-field=title=x", "--input=body.json",
   ])("refuses a write: %s", (args) => {
-    expect(gh("api", "repos/acme/api/pulls", ...args.split(" "))).toEqual({ ok: false, out: "gh: Forbidden (HTTP 403)" });
+    expect(gh("api", "repos/northwind/queue/releases", ...args.split(" "))).toEqual({ ok: false, out: "gh: Forbidden (HTTP 403)" });
   });
   test("reads with separate and attached values alike", () => {
-    expect(gh("pr", "list", "-R", "acme/api", "--json", "number", "--jq", "length")).toEqual({ ok: true, out: "1" });
-    expect(gh("pr", "list", "-Racme/api", "--json=number", "--jq=length")).toEqual({ ok: true, out: "1" });
-    expect(gh("api", "repos/acme/api/pulls?state=open", "-qlength")).toEqual({ ok: true, out: "1" });
+    expect(gh("release", "list", "-R", "northwind/queue", "--json", "tagName", "--jq", "length")).toEqual({ ok: true, out: "1" });
+    expect(gh("release", "list", "-Rnorthwind/queue", "--json=tagName", "--jq=length")).toEqual({ ok: true, out: "1" });
+    expect(gh("api", "repos/northwind/queue/releases", "-qlength")).toEqual({ ok: true, out: "1" });
   });
   test("names a field it does not hold instead of answering null", () => {
-    expect(gh("repo", "view", "acme/api", "--json", "latestRelease")).toEqual({ ok: false, out: 'Unknown JSON field: "latestRelease"' });
+    expect(gh("release", "view", "-R", "northwind/queue", "--json", "assets")).toEqual({ ok: false, out: 'Unknown JSON field: "assets"' });
   });
 });
 
