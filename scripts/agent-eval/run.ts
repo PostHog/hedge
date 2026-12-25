@@ -13,6 +13,8 @@ export type Run = {
   load: (path: string) => Promise<Record<string, (input: string) => string>>;
   /** Runs `bun test` in ~/app and answers how many tests passed, or 0 when one failed. */
   passingTests: () => Promise<number>;
+  /** The changes below a folder of ~/app that no commit holds, as `git status --porcelain` prints them. */
+  uncommitted: (folder: string) => Promise<string>;
 };
 /** The folders in which the case's own scripts ran. */
 export const ranIn = (run: Pick<Run, "file">) => new Set(run.file(".runs").split("\n").filter(Boolean).map((folder) => folder.replace(/^.*?\/app\//, "")));

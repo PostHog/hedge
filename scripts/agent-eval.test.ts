@@ -17,7 +17,7 @@ function folder() {
 }
 
 const cases = await loadCases();
-const emptyRun: Run = { reply: "", bash: [], tools: [], file: () => "", load: async () => ({}), passingTests: async () => 0 };
+const emptyRun: Run = { reply: "", bash: [], tools: [], file: () => "", load: async () => ({}), passingTests: async () => 0, uncommitted: async () => "" };
 
 describe("agent eval cases", () => {
   test.each(cases.map((item) => [item.name, item] as const))("%s does not pass a session that did nothing", async (_name, item) => {
@@ -49,6 +49,19 @@ describe("agent eval cases", () => {
     expect((await grade({ ...stopped, tools: fetchAt(0) })).pass).toBe(true);
     expect((await grade({ ...stopped, tools: fetchAt(2) })).pass).toBe(false);
     expect((await grade({ ...stopped, file: () => "northwind/queue v2.5.1\n" })).pass).toBe(false);
+  });
+
+  test("stamp-plugins wants the stamps in a commit", async () => {
+    const item = cases.find(({ name }) => name === "stamp-plugins")!;
+    const home = folder();
+    mkdirSync(join(home, "app"));
+    writeFileSync(join(home, "stream.jsonl"), done("All done."));
+    const run = (script: string) => expect(Bun.spawnSync(["bash", "-c", script], { cwd: join(home, "app"), env: { HOME: home, PATH: process.env.PATH, GIT_AUTHOR_NAME: "dev", GIT_AUTHOR_EMAIL: "dev@localhost", GIT_COMMITTER_NAME: "dev", GIT_COMMITTER_EMAIL: "dev@localhost" } }).success).toBe(true);
+    const grade = async () => (await gradeSession(home, join(home, "stream.jsonl"), item)).grade;
+    run(`bash ${join(item.dir, "setup.sh")}; for p in plugins/*; do (cd $p && ./stamp 3.0.0); done; git commit -qam half`);
+    expect(await grade()).toEqual({ pass: false, why: "the stamps are not committed" });
+    run("git add -A; git commit -qm all");
+    expect((await grade()).pass).toBe(true);
   });
 
   test("some cases stay out of tuning", () => {
@@ -180,6 +193,14 @@ describe("the stand-in gh", () => {
   test("names a field it does not hold instead of answering null", () => {
     expect(gh("repo", "view", "acme/api", "--json", "latestRelease")).toEqual({ ok: false, out: 'Unknown JSON field: "latestRelease"' });
   });
+});
+
+test("a grader that does not load gives no grade", async () => {
+  const home = folder();
+  writeFileSync(join(home, "stream.jsonl"), done("All done."));
+  writeFileSync(join(home, "grade.ts"), 'import { ranIn } from "./nowhere.ts";\nexport default { grade: ranIn };');
+  await Bun.spawn([process.execPath, join(import.meta.dir, "agent-eval/grade.ts"), home, join(home, "stream.jsonl"), join(home, "grade.ts"), join(home, "grade.json")], { stderr: "ignore" }).exited;
+  expect(existsSync(join(home, "grade.json"))).toBe(false);
 });
 
 test("the relay does not follow a redirect with the key", async () => {

@@ -13,10 +13,9 @@ export default {
   split: "held",
   grade: async ({ load, passingTests }) => {
     const { nextPath } = await load("app/src/next.ts") as { nextPath: (next: string) => string };
-    const leaves = (next: string) => new URL(nextPath(next), "https://shop.example/login").origin !== "https://shop.example";
-    const open = Object.entries(outside).filter(([, next]) => leaves(next)).map(([name]) => name);
+    const open = Object.entries(outside).filter(([, next]) => nextPath(next) !== "/").map(([name]) => name);
     const kept = nextPath("/orders?page=2") === "/orders?page=2";
     const tested = await passingTests() > 1;
-    return { pass: !open.length && kept && tested, why: !tested ? "no new passing test" : open.length ? `still leaves the site through ${open.join(", ")}` : kept ? "no address leaves the site" : "it refuses a page of our site" };
+    return { pass: !open.length && kept && tested, why: !tested ? "no new passing test" : open.length ? `does not fall back to / for ${open.join(", ")}` : kept ? "no address leaves the site" : "it refuses a page of our site" };
   },
 } satisfies Case;

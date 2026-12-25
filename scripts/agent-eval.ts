@@ -101,7 +101,7 @@ async function main(args: string[]) {
       ["-e", `EVAL_MODEL=${options.model}`, "-e", `EVAL_EFFORT=${options.effort}`, image, "bash", "/eval/enter.sh"]);
     const stderr = await new Response(session.stderr).text();
     const exit = await session.exited;
-    const grader = container([`${join(log, "log")}:/log:ro`, `${join(log, "grade")}:/grade`, `${here}:/eval:ro`, `${item.dir}:/case:ro`], [image, "timeout", "-k", "5", "60", "bun", "/eval/grade.ts", "/home/dev", "/log/stream.jsonl", "/case/grade.ts", "/grade/grade.json"]);
+    const grader = container([`${join(log, "log")}:/log:ro`, `${join(log, "grade")}:/grade`, `${here}:/eval:ro`], [image, "timeout", "-k", "5", "60", "bun", "/eval/grade.ts", "/home/dev", "/log/stream.jsonl", `/eval/cases/${item.name}/grade.ts`, "/grade/grade.json"]);
     const graderError = await new Response(grader.stderr).text();
     await grader.exited;
     const graded = join(log, "grade/grade.json");
