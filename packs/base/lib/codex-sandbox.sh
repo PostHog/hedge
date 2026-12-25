@@ -18,8 +18,10 @@ if [ "${1:-}" = --check ]; then
   { [ -x "$codex" ] && restricted; } || exit 0
   # Codex skips a bwrap below the current directory, except below /.
   cd /
-  # 4 tells hedge doctor that this waits for a person.
-  "$codex" sandbox -P :read-only -- true || exit 4
+  out=$(timeout 20 "$codex" sandbox -P :read-only -- true 2>&1) && exit 0
+  printf '%s\n' "$out" >&2
+  # 4 tells hedge doctor that this waits for a person. An older Codex without -P or a broken config.toml is not AppArmor's doing.
+  case $out in *bwrap:*) exit 4 ;; esac
   exit 0
 fi
 
@@ -35,11 +37,13 @@ if [ ! -e "$profile" ]; then
   trap 'rm -rf "$work"' EXIT
   (cd "$work" && apt-get -o APT::Sandbox::User=root download apparmor-profiles)
   dpkg-deb -x "$work"/apparmor-profiles_*.deb "$work/files"
-  install -m 644 "$work/files/usr/share/apparmor/extra-profiles/bwrap-userns-restrict" "$profile"
+  install -m 644 "$work/files/usr/share/apparmor/extra-profiles/bwrap-userns-restrict" "$profile.dpkg-new"
+  # A copy that stopped halfway must not count as the profile. AppArmor skips .dpkg-new files.
+  mv "$profile.dpkg-new" "$profile"
 fi
 apparmor_parser -r "$profile"
 if [ -n "${SUDO_USER:-}" ] && ! sudo -u "$SUDO_USER" -H sh "$0" --check; then
   echo "codex-sandbox: Ubuntu's bwrap and its AppArmor profile are in place, but Codex still cannot start a sandboxed command. The line above says why." >&2
   exit 1
 fi
-echo "codex-sandbox: on. Codex uses Ubuntu's bwrap with its AppArmor profile. Run hedge doctor to check it."
+echo "codex-sandbox: on. Codex uses Ubuntu's bwrap with its AppArmor profile, unless another bwrap comes first on your PATH. Run hedge doctor to check it."

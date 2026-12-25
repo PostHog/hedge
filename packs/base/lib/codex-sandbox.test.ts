@@ -34,7 +34,7 @@ function ubuntu({ restrict = "1", container = false, codex = "home" as "home" | 
   if (codex !== "none")
     write(
       codex === "home" ? join(home, ".local/bin/codex") : join(bin, "codex"),
-      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
+      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
       0o755,
     );
   stub(
@@ -48,6 +48,7 @@ esac`,
   );
   stub("dpkg-deb", `[ "$1" = -x ] && [ -f "$2" ] && mkdir -p "$3/usr/share/apparmor/extra-profiles" && printf '%s' '${packaged}' > "$3/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"`);
   stub("apparmor_parser", `[ "$1" = -r ] && cp "$2" "${state}/loaded"`);
+  stub("install", `[ ! -e "${state}/full" ] || { rm "${state}/full"; for last; do :; done; printf 'profile bw' > "$last"; exit 1; }\nexec /usr/bin/install "$@"`);
   stub("sudo", `[ "$1 $2 $3" = "-u someone -H" ] || exit 1\nshift 3\nHOME="${home}" exec "$@"`);
   const run = (...args: string[]) => {
     const result = Bun.spawnSync(["sh", script, ...args], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root }, stdout: "pipe", stderr: "pipe" });
@@ -80,6 +81,21 @@ describe("codex-sandbox.sh", () => {
     expect(box.run("--check")).toMatchObject({ code: waitsForPerson, stderr: blocked });
     expect(box.run().code).toBe(0);
     expect(box.run("--check").code).toBe(0);
+  });
+
+  test("does not blame AppArmor when Codex fails for another reason, such as a version without -P", () => {
+    const box = ubuntu();
+    box.flag("old");
+    expect(box.run("--check")).toMatchObject({ code: 0, stderr: expect.stringContaining("unexpected argument '-P'") });
+  });
+
+  test("a run that stopped while it copied the profile leaves nothing that blocks the next one", () => {
+    const box = ubuntu();
+    box.flag("full");
+    expect(box.run().code).not.toBe(0);
+    expect(existsSync(box.profile)).toBe(false);
+    expect(box.run().code).toBe(0);
+    expect(readFileSync(box.profile, "utf8")).toBe(packaged);
   });
 
   test("installs bubblewrap, takes only bwrap's profile from apparmor-profiles, and then the check passes", () => {
