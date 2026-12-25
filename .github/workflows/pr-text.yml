@@ -1,0 +1,39 @@
+name: Pull request text
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+jobs:
+  text:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - run: sh scripts/install-gitleaks.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Scan the pull request title and body
+        env:
+          FLEET_PRIVACY_DENYLIST: ${{ secrets.FLEET_PRIVACY_DENYLIST }}
+        # Read from the event file, not step env: the runner prints step env values in the log.
+        run: |
+          jq -r '.pull_request.title, (.pull_request.body // "")' "$GITHUB_EVENT_PATH" >"$RUNNER_TEMP/pr-text" 2>/dev/null ||
+            { echo "privacy: could not read the pull request text; failing closed." >&2; exit 2; }
+          sh scripts/privacy-scan.sh --text <"$RUNNER_TEMP/pr-text"
+  # An edit of the title or body leaves the tested commit alone. A new base changes the merge result, so it runs CI again.
+  new-base:
+    if: github.event.changes.base != null
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      FLEET_PRIVACY_DENYLIST: ${{ secrets.FLEET_PRIVACY_DENYLIST }}
+  # Reports that run under the required name. On a text edit the name must differ: GitHub counts a skipped required check
+  # as passed, so a skipped `test` here would hide a failed one.
+  new-base-gate:
+    name: ${{ github.event.changes.base != null && 'test' || 'new-base-gate' }}
+    if: always() && github.event.changes.base != null
+    needs: new-base
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.new-base.result }}
+        run: '[ "$RESULT" = success ]'
