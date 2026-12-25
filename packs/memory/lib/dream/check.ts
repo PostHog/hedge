@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Result } from "../../../hub/lib/process.ts";
 import { failureOf, type Ask } from "./analyze.ts";
-import { isIndex, memoryRootIn } from "./budget.ts";
-import { notesForModels, pool, writeWhole } from "./library.ts";
+import { isIndex } from "./budget.ts";
+import { memoryOnly, notesForModels, pool, writeWhole } from "./library.ts";
 import { redactCredentials } from "./redact.ts";
 
 type Place = { n: number; file: string; quote: string };
@@ -48,7 +48,7 @@ const sha = (...texts: string[]) => texts.reduce((hash, text) => hash.update(tex
 const holds = (text: string | undefined, quote: string) => text !== undefined && flat(quote).length >= shortestQuote && text.includes(flat(quote));
 
 export function droppedIn(log: string): Map<string, string> {
-  return new Map([...log.matchAll(/^Dropped: (.+?#[0-9a-f]{8}) (.+)$/gm)].map((match) => [match[1]!, match[2]!.trim()]));
+  return new Map([...log.matchAll(/^Dropped: (.+?#[0-9a-f]{8}) +(\S.*)$/gm)].map((match) => [match[1]!, match[2]!.trim()]));
 }
 
 async function factsOf(text: string, dir: string, reader: FactReader): Promise<string[]> {
@@ -91,7 +91,7 @@ async function missing(facts: Listed[], memory: Map<string, string>, dir: string
 }
 
 export async function check(worktree: string, io: CheckIo): Promise<CheckResult> {
-  const root = memoryRootIn(worktree, io.subtree);
+  const root = memoryOnly(worktree, io.subtree);
   const git = async (...args: string[]) => {
     const answer = await io.git(["-C", root, ...args]);
     if (answer.code !== 0) throw new Error(`git ${args[0]} failed in ${root}: ${answer.stderr.trim()}`);
