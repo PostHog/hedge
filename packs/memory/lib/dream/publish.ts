@@ -4,6 +4,7 @@ import { secretKinds } from "../../../base/hooks/secret-guard.ts";
 import type { Result } from "../../../hub/lib/process.ts";
 import type { CheckResult } from "./check.ts";
 import { quizFile } from "./quiz.ts";
+import { rulesFile } from "./tune.ts";
 import { onceMoreOnSigningTimeout, signingTimedOut } from "./signing.ts";
 import { removeDreamWorktree, sameRepo } from "./worktree.ts";
 
@@ -34,6 +35,7 @@ async function outgoingProblem(must: Must, subtree: string, base: string, head: 
     ...rawEntries(await must("log", "--raw", "-z", "--no-renames", "--no-abbrev", "--diff-merges=dense-combined", "--format=", range)),
   ];
   if (entries.some(({ path }) => path === quizFile)) return `the commits change ${quizFile}. The quiz grades the dream, so only the person changes it.`;
+  if (entries.some(({ path }) => path === rulesFile)) return `the commits change ${rulesFile}. The dream follows those rules, so only the person changes them. Open a pull request with that commit.`;
   const outside = subtree ? [...new Set(entries.map(({ path }) => path).filter((path) => !path.startsWith(`${subtree}/`) && !path.startsWith("dreams/")))] : [];
   if (outside.length) return `the commits change files outside ${subtree}/ and dreams/: ${outside.join(", ")}.`;
   const links = [...new Set(entries.filter(({ mode }) => linkModes.has(mode)).map(({ path }) => path))];

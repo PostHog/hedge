@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Env, Result } from "../../../hub/lib/process.ts";
 import { quote, readRole, remoteHedge } from "../../../hub/lib/machine.ts";
@@ -9,6 +9,7 @@ import { check, type FactFinder, type FactReader } from "./check.ts";
 import { commitChange, commitUsage, parseChange } from "./commit.ts";
 import { publish } from "./publish.ts";
 import { quiz, type QuizModels } from "./quiz.ts";
+import { rulesFile, tune, tuneNotes, type TuneModels } from "./tune.ts";
 import { searchSessions } from "./search.ts";
 import { collect, collectedDir, dateOf, type DreamBoxes } from "./collect.ts";
 import { digestLines, dreamIsOn, dreamWorktrees, dreamPromptStart, dreamSessionsKey, localDigests, memoryCheckout, parseSince, redactDigest, sessionKeepDays, stateDir } from "./digest.ts";
@@ -29,6 +30,7 @@ export type DreamIo = {
   factReader(): FactReader;
   factFinder(): FactFinder;
   quizModels(): QuizModels;
+  tuneModels(): TuneModels;
   launch(title: string, prompt: string): Promise<string>;
 };
 
@@ -46,11 +48,13 @@ const usage = `Usage:
                                                         Commit the named memories and their index lines in the Dream's format
   hedge dream check <worktree>                          List each fact that the worktree's changed notes lost; exit 1 when one is lost without a reason
   hedge dream quiz [<memory checkout>]                  Ask a model the questions of evals/memory-quiz.jsonl with the memory at hand, and print the score
+  hedge dream tune <worktree> [--notes 24]              Learn better rules for condensing from what condensed notes lose; keep them in dreams/condense.md only when unseen notes prove the gain
   hedge dream publish <worktree>                        Check the facts, push a Dream worktree's commits to main, with the memory sync's guards, then remove the worktree
   hedge dream search <word>...
                                                         Find the sessions of the last 30 days that name every word`;
 const searchUsage = "Usage: hedge dream search <word>...";
 const checkUsage = "Usage: hedge dream check <worktree>";
+const tuneUsage = `Usage: hedge dream tune <worktree> [--notes <${tuneNotes.fewest} to ${tuneNotes.most}>]`;
 const publishUsage = "Usage: hedge dream publish <worktree>";
 
 const memoryRefusal = "Dream needs the Memory pack: turn it on, then run hedge apply";
@@ -128,6 +132,28 @@ async function publishWorktree(args: string[], io: DreamIo): Promise<number> {
   return answer.code;
 }
 
+async function topOf(checkout: string, io: DreamIo): Promise<string> {
+  const top = await io.git(["-C", checkout, "rev-parse", "--show-toplevel"]);
+  if (top.code !== 0) throw new Error(`cannot find the memory repository of ${checkout}: ${top.stderr.trim()}`);
+  return top.stdout.trim();
+}
+
+async function tuneRules(args: string[], io: DreamIo): Promise<number> {
+  const worktree = positional(args);
+  const notes = args.includes("--notes") ? Number(option(args, "--notes")) : tuneNotes.usual;
+  if (!worktree || !Number.isInteger(notes) || notes < tuneNotes.fewest || notes > tuneNotes.most) return io.say(tuneUsage), 2;
+  try {
+    const top = await topOf(worktree, io);
+    const memory = memoryCheckout(io.home, io.env);
+    // The sync commits and pushes from its own checkout, so new rules there could reach main without the person.
+    if (existsSync(memory) && realpathSync(top) === realpathSync(await topOf(memory, io))) throw new Error(`${top} is the checkout that the memory sync pushes. Give tune a worktree, so that the person sees ${rulesFile} before it counts.`);
+    const answer = await tune(top, { home: io.home, state: stateDir(io.home, io.env), subtree: settingsOf(io.env)["memory.subtree"], now: io.now(), notes, models: io.tuneModels });
+    return io.print(answer.lines.join("\n")), answer.code;
+  } catch (error) {
+    return io.say(`Hedge dream: ${(error as Error).message}`), 1;
+  }
+}
+
 async function commitMemory(args: string[], io: DreamIo): Promise<number> {
   const change = parseChange(args);
   if (!change) return io.say(commitUsage), 2;
@@ -183,7 +209,7 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
     io.print(digestLines(io.home, io.self, parseSince(since, io.now()), io.now(), io.env));
     return 0;
   }
-  if (!command || !["collect", "analyze", "audit", "prepare", "run", "budget", "scorecard", "logs", "commit", "check", "quiz", "publish", "search"].includes(command)) {
+  if (!command || !["collect", "analyze", "audit", "prepare", "run", "budget", "scorecard", "logs", "commit", "check", "quiz", "tune", "publish", "search"].includes(command)) {
     io.print(`${usage}\n`);
     return command === undefined || command === "help" || command === "--help" ? 0 : 2;
   }
@@ -212,12 +238,11 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
     return io.print(answer.lines.join("\n")), answer.code;
   }
   if (command === "publish") return publishWorktree(rest, io);
+  if (command === "tune") return tuneRules(rest, io);
   const checkout = positional(rest) ?? memoryCheckout(io.home, io.env);
   if (command === "quiz") {
     try {
-      const top = await io.git(["-C", checkout, "rev-parse", "--show-toplevel"]);
-      if (top.code !== 0) throw new Error(`cannot find the memory repository of ${checkout}: ${top.stderr.trim()}`);
-      const answer = await quiz(top.stdout.trim(), { state, subtree: settingsOf(io.env)["memory.subtree"], now: io.now(), models: io.quizModels });
+      const answer = await quiz(await topOf(checkout, io), { state, subtree: settingsOf(io.env)["memory.subtree"], now: io.now(), models: io.quizModels });
       return io.print(answer.lines.join("\n")), answer.code;
     } catch (error) {
       return io.say(`Hedge dream: ${(error as Error).message}`), 1;

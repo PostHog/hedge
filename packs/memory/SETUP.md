@@ -32,6 +32,14 @@ Ask with your question tool which repo to use:
   `--set context-library.path=<folder>` when its checkout should live
   somewhere other than `~/dev/context-library`.
 
+The dream shortens long notes by the rules in its skill. To learn rules from
+their own notes, run `hedge dream tune <worktree>` in a worktree of the memory
+repo. It rewrites the rules from the questions that shortened notes could not
+answer, and keeps the new ones in `dreams/condense.md` only when they also
+prove better on notes it did not learn from. The person reviews and merges
+that file, and the dream then follows it. One run makes about 240 to 320
+model calls.
+
 To leave the context library off, add `context-library=off` to `--workflows`.
 To turn Dream on, add `dream=on`.
 
