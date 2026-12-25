@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 
 type MemoryTempOptions = { memory: string; pid: number; room?: number; mounts?: string };
@@ -45,7 +45,26 @@ function ownRoot(memory: string) {
 }
 
 function removeEndedWorkers(root: string) {
-  for (const name of readdirSync(root)) if (!running(Number(name))) rmSync(join(root, name), { recursive: true, force: true });
+  for (const name of readdirSync(root)) if (!running(Number(name))) removeLeftover(join(root, name));
+}
+
+function removeLeftover(path: string) {
+  const remove = () => rmSync(path, { recursive: true, force: true });
+  try {
+    try {
+      remove();
+    } catch {
+      unlock(path);
+      remove();
+    }
+  } catch {
+    // Another worker may be removing it too. A folder that stays only takes memory: it must not send this worker to the disk.
+  }
+}
+
+function unlock(dir: string) {
+  chmodSync(dir, 0o700);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) unlock(join(dir, entry.name));
 }
 
 function running(pid: number) {

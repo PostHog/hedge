@@ -44,6 +44,23 @@ test("removes what a worker that has ended left behind, and keeps the folders of
   expect(existsSync(join(running, "in-use"))).toBe(true);
 });
 
+test.skipIf(process.getuid?.() === 0)("removes a read-only folder that a killed worker left behind, and still uses the memory root", () => {
+  const memory = temp.make("memory-");
+  const ended = memoryTemp({}, { ...at(memory), pid: deadPid() })!;
+  const locked = join(ended, "state/locked");
+  mkdirSync(locked, { recursive: true });
+  writeFileSync(join(locked, "kept"), "");
+  chmodSync(locked, 0o500);
+  try {
+    const env: Record<string, string | undefined> = {};
+    expect(memoryTemp(env, { ...at(memory), pid: process.pid })).toBe(join(rootOf(memory), String(process.pid)));
+    expect(env.TMPDIR).toBe(join(rootOf(memory), String(process.pid)));
+    expect(existsSync(ended)).toBe(false);
+  } finally {
+    if (existsSync(locked)) chmodSync(locked, 0o700);
+  }
+});
+
 test("leaves TMPDIR alone where the memory root has too little room", () => {
   const memory = temp.make("memory-");
   const env: Record<string, string | undefined> = {};
