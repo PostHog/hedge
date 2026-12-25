@@ -54,7 +54,7 @@ function removeLeftover(path: string) {
     try {
       remove();
     } catch {
-      unlock(path);
+      if (lstatSync(path).isDirectory()) unlock(path);
       remove();
     }
   } catch {
