@@ -6,6 +6,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The dream keeps what a condensed memory was for
+
+- The dream skill now says what to keep when it condenses a memory: the exact
+  command, path or setting, a trap with its cause and repair, and a rule with
+  its exceptions. Links, dates and the story of how it was learned go first.
+- When it merges two memories, it keeps every distinct fact of both.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or

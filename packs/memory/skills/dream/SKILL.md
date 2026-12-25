@@ -88,9 +88,8 @@ the person reviews change by change and merges.
 
 5. **Prune.** Do this every night, with or without findings. Run
    `hedge dream budget <worktree>` and fix every line it prints:
-   - Condense a long memory to its fact, why, and how to apply it. Link
-     detail that a repository holds.
-   - Merge memories that overlap.
+   - Condense a long memory as **Condense** below says.
+   - Merge memories that overlap, and keep every distinct fact of each.
    - Move a memory about one repository to `<notes>/projects/<repo>/`, and a general
      one to the top.
    - Move technology knowledge that two repos or two sessions share into
@@ -175,6 +174,24 @@ the person reviews change by change and merges.
    one line per item, no paragraphs.
 
 9. **Reply** with the PR link and the same body.
+
+## Condense
+
+A condensed memory leaves an agent acting as it would with the original. Spend
+the space on what a capable agent would get wrong by guessing.
+
+- **Keep first, in the source's exact form**: the command, flag, path, field,
+  or setting that works; the trap with its symptom, cause, and repair; numbers
+  that change a decision; a rule with its default, its exceptions, and each
+  reason; what an investigation established, ruled out, and left unknown.
+- **Cut first**: how it was learned, quotes, session history, advice a capable
+  agent follows anyway, restatements, and second examples.
+- A link replaces only detail the reader can open. Beside it, state the key
+  step or value.
+- Finished work often leaves a reusable method or finding. Keep that in one
+  line when you delete the rest.
+- Then reread the original: when the new text gives only general advice where
+  the original gave a specific, restore the specific and cut prose elsewhere.
 
 ## The person's answer
 
