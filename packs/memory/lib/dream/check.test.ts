@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { git, template, tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
@@ -48,9 +48,12 @@ async function worktree(find: (input: string) => Awaited<ReturnType<FactFinder>>
       factFinder: () => async (input) => { searched.push(input); return find(input); },
     });
     const code = await dreamCommand(args, io);
-    return { code, out: [...printed, ...said].join("\n") };
+    const raw = [...printed, ...said].join("\n");
+    return { code, raw, out: raw.replace(/#[0-9a-f]{8}\b/g, "#id") };
   };
-  return { repo, asked, searched, answer, run, check: () => run("check", repo) };
+  const check = async () => { const { code, out } = await run("check", repo); return { code, out }; };
+  const idOf = async (path: string) => new RegExp(`${path}#[0-9a-f]{8}`).exec((await run("check", repo)).raw)![0];
+  return { repo, asked, searched, answer, run, check, idOf };
 }
 
 const memory = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([path, text]) => [`memory/${path}`, text]));
@@ -61,7 +64,7 @@ test("check names a fact that a rewritten note lost, and passes once it is resto
 
   const lost = await check();
   expect(lost.code).toBe(1);
-  expect(lost.out).toBe("Lost: export#1: Export needs --keep-order.\n1 changed notes, 1 facts: 1 lost, 0 dropped with a reason.");
+  expect(lost.out).toBe("Lost: export#id: Export needs --keep-order.\n1 changed notes, 1 facts: 1 lost, 0 dropped with a reason.");
 
   writeHome(repo, memory({ "preview.md": note("preview", {}, `${portLine}\n${flagLine}`) }));
   expect(await check()).toEqual({ code: 0, out: "1 changed notes, 1 facts: 0 lost, 0 dropped with a reason." });
@@ -70,7 +73,7 @@ test("check names a fact that a rewritten note lost, and passes once it is resto
 test("check reads the facts of a deleted note", async () => {
   const { repo, check } = await worktree();
   rmSync(join(repo, "memory/preview.md"));
-  expect((await check()).out).toContain("Lost: preview#1: The preview port is 4417.");
+  expect((await check()).out).toContain("Lost: preview#id: The preview port is 4417.");
 });
 
 test("check asks no model when notes only gained lines or changed their frontmatter", async () => {
@@ -114,17 +117,80 @@ test("check fails when a model does not answer, and names the note", async () =>
 });
 
 test("a commit's --dropped reason clears that fact and no other", async () => {
-  const { repo, run, check } = await worktree();
+  const { repo, run, check, idOf } = await worktree();
   writeHome(repo, memory({ "export.md": note("export", {}, "Gone."), "preview.md": note("preview", {}, "Gone too.") }));
   const record = ["--why", "It was wrong.", "--prevalence", "Audit", "--evidence", "hub claude s-1", "--topics", "export"];
   git(repo, "config", "commit.gpgsign", "false");
 
-  expect((await run("commit", "Correct: export", ...record, "--dropped", "export#1", "memory/export.md")).code).toBe(2);
-  expect((await run("commit", "Correct: export", ...record, "--dropped", "export#1 the flag was removed in hub claude s-1", "memory/export.md")).code).toBe(0);
+  const id = await idOf("export");
+  expect((await run("commit", "Correct: export", ...record, "--dropped", id, "memory/export.md")).code).toBe(2);
+  expect((await run("commit", "Correct: export", ...record, "--dropped", `${id} the flag was removed in hub claude s-1`, "memory/export.md")).code).toBe(0);
 
   const { code, out } = await check();
   expect(code).toBe(1);
-  expect(out).toContain("Dropped: export#1: Export needs --keep-order. (the flag was removed in hub claude s-1)");
-  expect(out).toContain("Lost: preview#1");
-  expect(out).not.toContain("Lost: export#1");
+  expect(out).toContain("Dropped: export#id: Export needs --keep-order. (the flag was removed in hub claude s-1)");
+  expect(out).toContain("Lost: preview#id");
+  expect(out).not.toContain("Lost: export#id");
+});
+
+test("a reason stops counting once the note it was given for has another text on main", async () => {
+  const { repo, check, idOf } = await worktree();
+  git(repo, "config", "commit.gpgsign", "false");
+  writeHome(repo, memory({ "export.md": note("export", {}, "Gone.") }));
+  const dropped = `Correct: export\n\nDropped: ${await idOf("export")} the flag is gone`;
+  git(repo, "commit", "-qam", dropped);
+  expect((await check()).code).toBe(0);
+
+  git(repo, "checkout", "-q", "-B", "newer", "origin/main");
+  writeHome(repo, memory({ "export.md": note("export", {}, `${flagLine}\nSince version 9.`) }));
+  git(repo, "commit", "-qam", "memory: laptop");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  writeHome(repo, memory({ "export.md": note("export", {}, "Gone.") }));
+  git(repo, "commit", "-qam", dropped);
+  expect((await check()).code).toBe(1);
+});
+
+test("a fact whose words stand inside a changed line goes to the model, since the line may now say the opposite", async () => {
+  const { repo, searched, check } = await worktree();
+  writeHome(repo, memory({ "export.md": note("export", {}, `Obsolete: ${flagLine} Use --sorted.`) }));
+  expect((await check()).code).toBe(1);
+  expect(searched.length).toBe(1);
+});
+
+test("a rule that only an index held is lost when its line goes, and a changed link to a note is not", async () => {
+  const { repo, check } = await worktree();
+  const index = "# Memory index\n\n- Never deploy on a Friday.\n- [Export](export.md) — export\n- [Preview](preview.md) — preview\n";
+  writeHome(repo, memory({ "MEMORY.md": index }));
+  git(repo, "-c", "commit.gpgsign=false", "commit", "-qam", "memory: laptop");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  writeHome(repo, memory({ "MEMORY.md": index.replace("— export", "— rows in order") }));
+  expect((await check()).code).toBe(0);
+  writeHome(repo, memory({ "MEMORY.md": index.replace("- Never deploy on a Friday.\n", "") }));
+  expect((await check()).out).toContain("Lost: MEMORY#id: - Never deploy on a Friday.");
+});
+
+test("a changed file that is no note is refused", async () => {
+  const { repo, check } = await worktree();
+  writeHome(repo, memory({ "rules.txt": "A rule.\n" }));
+  git(repo, "add", "-A");
+  git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "memory: laptop");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  rmSync(join(repo, "memory/rules.txt"));
+  expect(await check()).toEqual({ code: 1, out: "Not checked: rules.txt: not a Markdown note\n0 changed notes, 0 facts: 0 lost, 0 dropped with a reason." });
+});
+
+test("no model sees a credential of a note, or a file that a link points to", async () => {
+  const { repo, asked, searched, check } = await worktree();
+  const token = "ghp_" + "a1B2c3D4e5".repeat(4).slice(0, 36);
+  writeHome(repo, { "outside.md": "outside the memory", ...memory({ "preview.md": note("preview", {}, `${portLine}\n${token}`) }) });
+  git(repo, "add", "memory");
+  git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "memory: laptop");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  symlinkSync(join(repo, "outside.md"), join(repo, "memory/linked.md"));
+  writeHome(repo, memory({ "preview.md": note("preview", {}, token), "other.md": note("other", {}, token) }));
+  await check();
+  const sent = [...asked, ...searched].join("\n");
+  expect(searched.length).toBe(1);
+  expect(sent).not.toContain(token);
+  expect(sent).not.toContain("outside the memory");
 });

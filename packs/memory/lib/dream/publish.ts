@@ -89,8 +89,8 @@ export async function publish(worktree: string, subtree: string, memory: string,
       refused = `cannot check the outgoing commits: ${(error as Error).message}.`;
     }
     if (refused) return { code: 1, message: refused };
-    const facts = attempt === 1 ? await check() : undefined;
-    if (facts?.code) return { code: 1, message: `the changed notes lost facts, or some were not checked.\n${facts.lines.join("\n")}\nRestore each lost fact, or commit its reason with --dropped, then publish again.` };
+    const facts = await check();
+    if (facts.code) return { code: 1, message: `the changed notes lost facts, or some were not checked.\n${facts.lines.join("\n")}\nRestore each lost fact, or commit its reason with --dropped, then publish again.` };
     if ((await g("push", "--quiet", "origin", `${head}:refs/heads/main`)).code === 0) return { code: 0, message: `pushed ${head.slice(0, 7)} to main.${await removeDreamWorktree(worktree, memory, head, dreams, git)}` };
   }
   return { code: 1, message: `the push failed ${attempts} times; another machine kept pushing first. Publish again.` };

@@ -415,10 +415,33 @@ test("publish pushes nothing while a changed note has lost a fact, and pushes on
   const { io, said } = quietIo(home, { git: realGit, factReader: () => async () => ({ facts: [{ fact: "The rule holds.", source: "A fact." }] }), factFinder: () => async () => ({ places: [] }) });
 
   expect(await dreamCommand(["publish", worktree], io)).toBe(1);
-  expect(said.join("\n")).toContain("Lost: tech/rule#1: The rule holds.");
+  expect(said.join("\n")).toMatch(/Lost: tech\/rule#[0-9a-f]{8}: The rule holds\./);
+  const id = /tech\/rule#\w+/.exec(said.join("\n"))![0];
   expect(mainOf(home, "rev-parse", "main")).toBe(before);
 
-  git(worktree, "-c", "commit.gpgsign=false", "commit", "-q", "--amend", "-m", "Condense: rule\n\nDropped: tech/rule#1 the code shows it is gone");
+  git(worktree, "-c", "commit.gpgsign=false", "commit", "-q", "--amend", "-m", `Condense: rule\n\nDropped: ${id} the code shows it is gone`);
   expect(await dreamCommand(["publish", worktree], io)).toBe(0);
   expect(mainOf(home, "show", "main:memory/tech/rule.md")).toContain("Shorter.");
+});
+
+test("publish checks the facts again when main moved during the first check", async () => {
+  const { home, laptop, worktree } = await dreamWorktree();
+  commit(laptop, "memory: laptop", { "memory/copy.md": note("copy", {}, "The rule holds on every port.") });
+  git(laptop, "push", "-q", "origin", "HEAD:main");
+  commit(worktree, "Delete: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
+  let checks = 0;
+  const { io, said } = quietIo(home, {
+    git: realGit, factReader: () => async () => ({ facts: [{ fact: "The rule holds.", source: "A fact." }] }),
+    factFinder: () => async () => {
+      if (checks++ === 0) {
+        commit(laptop, "memory: laptop", { "memory/copy.md": note("copy", {}, "Nothing.") });
+        git(laptop, "push", "-q", "origin", "HEAD:main");
+      }
+      return { places: [{ n: 0, file: "copy.md", quote: "The rule holds on every port." }] };
+    },
+  });
+  expect(await dreamCommand(["publish", worktree], io)).toBe(1);
+  expect(checks).toBe(2);
+  expect(said.join("\n")).toContain("Lost: tech/rule#");
+  expect(mainOf(home, "log", "-1", "--format=%s", "main")).toBe("memory: laptop");
 });

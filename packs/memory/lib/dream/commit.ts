@@ -28,7 +28,7 @@ export function parseChange(args: string[]): MemoryChange | undefined {
     const value = args[++index];
     if (value === undefined || /[\r\n]/.test(value)) return undefined;
     if (arg !== "--dropped") values.set(arg, value.trim());
-    else if (/^\S+#\d+ \S/.test(value)) dropped.push(value.trim());
+    else if (/^\S+#[0-9a-f]{8} \S/.test(value)) dropped.push(value.trim());
     else return undefined;
   }
   const [subject, ...paths] = positionals;
