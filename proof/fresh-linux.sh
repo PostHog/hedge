@@ -46,7 +46,7 @@ chmod 755 "$work"
 # which take most of a minute to copy and which a new user on a plain Linux machine does not have.
 skel="$work/skel"
 mkdir "$skel"
-find /etc/skel -mindepth 1 -maxdepth 1 ! -type d -exec cp -P {} "$skel/" \;
+find /etc/skel -mindepth 1 -maxdepth 1 \( -type f -o -type l \) -exec cp -P -t "$skel" {} +
 github="$work/github"
 fails="$work/fails"
 : >"$fails"
