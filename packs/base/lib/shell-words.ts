@@ -340,10 +340,10 @@ function readBodies(text: string, start: number, pending: Heredoc[], inSubstitut
 }
 
 type Group = "commands" | "pattern" | "array" | "case pattern" | "case commands";
-/** The words in these groups are data, although `parse` lists them as commands. */
+/** The words in these groups and in `[[ … ]]` are data, although `parse` lists them as commands. */
 const notCommands = new Set<Group | undefined>(["pattern", "array", "case pattern"]);
 const forLoop = (token: Token | undefined) => token !== undefined && "word" in token && token.word.raw === "for";
-const plainGroup = /^\s+\w[^()'"`\\;&|]*;/;
+const plainGroup = /^\s+\w(?:[^(){'"`\\;&|]|\$\{|'[^']*'|"(?:[^"`\\$]|\$(?!\())*")*;/;
 const splitOperator = /[<>&|;(](?:\\\n)+[<>&|;()#!-]/y;
 const count = (text: string, char: string) => text.split(char).length - 1;
 
@@ -375,7 +375,7 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
     const group = groups.at(-1);
     const before = tokens.at(-2);
     const inCase = group === "case pattern" || group === "case commands";
-    const opens = raw === "case" && group !== "case pattern" && !inTest && /[\s\\]/.test(text[index] ?? "");
+    const opens = raw === "case" && group !== "case pattern" && /[\s\\]/.test(text[index] ?? "");
     const closes = raw === "esac" && inCase && !(before && "operator" in before && /^[|(]$/.test(before.operator));
     if (place === "command" && opens) groups.push("case pattern");
     else if (place === "command" && closes) groups.pop();
@@ -384,7 +384,7 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
   const endWord = () => {
     if (!word) return;
     const { raw, bare } = word;
-    if (notCommands.has(groups.at(-1))) word.bare = "_";
+    if (inTest || notCommands.has(groups.at(-1))) word.bare = "_";
     tokens.push({ word });
     word = undefined;
     if (/^\w*\[/.test(bare) && bare !== "[[" && count(bare, "[") > count(bare, "]") && (groups.at(-1) === "array" || (bare !== "[" && place !== "argument"))) unsure("an array index with a space or an operator in it", "Quote the index.");
@@ -392,7 +392,7 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
     else if (raw === "]]" && groups.at(-1) !== "pattern") inTest = false;
     if (substitution && caseArguments.at(-2) && /^(?:in$|\{[^}]*$)/.test(raw) && !(raw === "{" && plainGroup.test(text.slice(index)))) unsure("a `case` in an argument inside a substitution", "Quote the word, or move the `case` out of the substitution.");
     caseArguments.push(raw === "case" && place !== "command");
-    if (raw === "case" || raw === "esac") caseWord(raw);
+    if (!inTest && (raw === "case" || raw === "esac")) caseWord(raw);
     if (place === "command" && reservedWords.has(raw)) return;
     if (place !== "argument" && place !== "declaration") place = declarations.has(raw) ? "declaration" : assigns.test(raw) ? "assignment" : "argument";
   };
