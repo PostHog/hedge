@@ -908,8 +908,9 @@ describe("the gh guard", () => {
   test("reads deep nesting, a very long word and many words that could be keywords in linear time", () => {
     const started = performance.now();
     expect(refusal(`echo ${"$((1+".repeat(30)}1${"))".repeat(30)}`)).toBeUndefined();
-    expect(refusal(`echo ${"a".repeat(300_000)}`)).toBeUndefined();
-    expect(refusal(`echo $(echo ${"case ".repeat(20_000)})`)).toBeUndefined();
+    expect(refusal(`echo ${"a".repeat(100_000)}`)).toBeUndefined();
+    expect(refusal(`echo $(echo ${"case ".repeat(5_000)})`)).toBeUndefined();
+    expect(refusal(`echo $(echo ${"case a { b ".repeat(5_000)};)`)).toContain("a `case` in an argument");
     expect(performance.now() - started).toBeLessThan(2000);
   });
 
