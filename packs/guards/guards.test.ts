@@ -1535,7 +1535,7 @@ describe("the Git guard", () => {
     ['git grep "a sudo b"; gh pr list', "`sudo`"],
     ["git log fix/env --grep=sudo; gh pr list", "`env`, `sudo`"],
     ["bin/env gh pr list --search sudo", "`env`, `sudo`"],
-    ["gh pr list --search 'HOME XDG_CONFIG_HOME HOME sudo exec'; ls | sudo -u me env", "`HOME`, `XDG_CONFIG_HOME`, `sudo`, `env`, `exec`"],
+    ["gh pr list --search 'HOME XDG_CONFIG_HOME sudo exec'; ls | sudo -u me env", "`HOME`, `XDG_CONFIG_HOME`, `sudo`, `env`, `exec`"],
     ["ls; HOME=/x gh pr list", "`HOME`"],
     ["gh pr list; exec -c gh pr list", "`exec`"],
     ["gh pr list; $'\\x65nv' -i gh pr list", "`$'…'`"],
