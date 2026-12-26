@@ -24,9 +24,10 @@ if [ "${1:-}" = --check ]; then
   status=0
   # A child can outlive the limit, because not every timeout kills the group. It would hold a pipe open, but not a file.
   log=$(mktemp)
-  trap 'rm -f "$log"' EXIT
-  timeout -s KILL 20 "$codex" sandbox -P :read-only -- true >"$log" 2>&1 || status=$?
-  out=$(cat "$log")
+  exec 3>"$log" 4<"$log"
+  rm "$log"
+  timeout -s KILL 20 "$codex" sandbox -P :read-only -- true >&3 2>&1 || status=$?
+  out=$(cat <&4)
   [ "$status" != 0 ] || { echo "codex-sandbox: Codex starts a sandboxed command."; exit 0; }
   printf '%s\n' "${out:-codex sandbox printed nothing}" >&2
   case $status:$out in

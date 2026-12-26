@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type AvailableSource, waitsForPerson } from "../../../src/pack/types.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
@@ -28,6 +28,7 @@ function ubuntu({ restrict = "1", container = false, codex = "home" as "home" | 
   const home = temp.make("home-");
   const bin = temp.make("bin-");
   const state = temp.make("state-");
+  const tmp = temp.make("tmp-");
   const profile = join(root, "etc/apparmor.d/bwrap-userns-restrict");
   const stub = (name: string, body: string) => write(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${state}/calls"\n${body}\n`, 0o755);
   write(join(root, "proc/sys/kernel/apparmor_restrict_unprivileged_userns"), `${restrict}\n`);
@@ -55,11 +56,11 @@ esac`,
   write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; shift 3; exec /usr/bin/timeout -s KILL 0.2 "$@"; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
   const run = (...args: string[]) => runWith({}, ...args);
   const runWith = (env: Record<string, string>, ...args: string[]) => {
-    const result = Bun.spawnSync(["sh", script, ...args], { cwd: bin, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root, ...env }, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(["sh", script, ...args], { cwd: bin, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root, TMPDIR: tmp, ...env }, stdout: "pipe", stderr: "pipe" });
     return { code: result.exitCode, stdout: result.stdout.toString().trim(), stderr: result.stderr.toString().trim() };
   };
   const calls = () => (existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8") : "").split("\n").filter(Boolean);
-  return { profile, run, runWith, limit: () => readFileSync(join(state, "limit"), "utf8").trim(), calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
+  return { profile, tmp, run, runWith, limit: () => readFileSync(join(state, "limit"), "utf8").trim(), calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
 }
 
 describe("codex-sandbox.sh", () => {
@@ -99,6 +100,7 @@ describe("codex-sandbox.sh", () => {
     const result = box.run("--check");
     expect(result.stderr).toContain(error);
     expect(result.stderr).not.toContain("sudo");
+    expect(readdirSync(box.tmp)).toEqual([]);
     expect(result.code).toBe(waitsForPerson);
     if (reason === "hangs") expect(box.limit()).toBe("-s KILL 20");
   });
