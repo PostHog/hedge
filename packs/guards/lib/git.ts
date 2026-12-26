@@ -36,9 +36,10 @@ const aliasReason = (person: string) => "Hedge blocked this command: it makes or
   + "`gh alias set sp 'stack push'`, a shell alias, or `gh alias import`, or runs gh through `xargs`, which can hide gh stack "
   + `pushes from this guard. Run \`gh stack\` itself. If you need the alias, stop and ask ${person}.`;
 
-const configReason = (person: string) => "Hedge blocked this command: it runs gh while it sets or names GH_CONFIG_DIR, XDG_CONFIG_HOME or HOME, "
+const configReason = (word: string, person: string) => "Hedge blocked this command: it runs gh while it sets or names GH_CONFIG_DIR, XDG_CONFIG_HOME or HOME, "
   + "or uses sudo, doas, env or exec, so this guard cannot tell which gh aliases run. "
-  + "Run gh without them, and pass text that names these variables in a file, such as with --body-file. Reading `$HOME` is fine. "
+  + `It found \`${word}\`. If that is only text in another command, such as a search pattern, run gh in a call of its own. `
+  + "If it is text in gh's own arguments, pass it in a file, such as with --body-file, or leave the word out. Reading `$HOME` is fine. "
   + `If you need it, stop and ask ${person}.`;
 
 export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
@@ -200,7 +201,7 @@ function ghAliasHidesStack(args: string[]): boolean {
 const configVariable = /\b(?:GH_CONFIG_DIR|XDG_CONFIG_HOME|HOME)\b/;
 const configRead = /\$(?:\{(?:GH_CONFIG_DIR|XDG_CONFIG_HOME|HOME)\}|(?:GH_CONFIG_DIR|XDG_CONFIG_HOME|HOME)\b)/g;
 /** `sudo` and `doas` switch the user, and `env` can clear or unset the environment, with options a redirection can separate. */
-const environmentWrapper = /(?:^|[^\w.-])(?:sudo|doas|env)(?![\w.-])/;
+const environmentWrapper = /(?:^|[^\w.-])(sudo|doas|env)(?![\w.-])/;
 const commandBreak = /[;&|()`{}\n]/;
 const beforeCommand = /^(?:[A-Za-z_]\w*=\S*|\d*[<>]\S*|if|then|else|elif|do|while|until|!)$/;
 const refLike = /^\+?[\w-][\w.-]*(?:[/:][\w.-]+)+$/;
@@ -213,12 +214,17 @@ const wrapperWordsAreData = ([command = "", ...args]: string[]) => {
   while (args[at] === "-C") at += 2;
   return gitDataCommands.has(args[at] ?? "") && args.every((arg) => !runsProgram.test(arg) && (!environmentWrapper.test(arg) || refLike.test(arg)));
 };
-const runsWrapper = (words: string) => words.split(commandBreak).some((part) => {
+const wrapperPart = (words: string) => words.split(commandBreak).find((part) => {
   if (!environmentWrapper.test(part)) return false;
   const tokens = part.trim().split(/\s+/);
   const at = tokens.findIndex((token) => !beforeCommand.test(token));
   return at < 0 || tokens.slice(0, at).some((token) => environmentWrapper.test(token)) || !wrapperWordsAreData(tokens.slice(at));
 });
+/** Every wrapper word in the part that is refused. Which of them the shell would run is not certain, so the refusal lists them all. */
+const wrappersIn = (words: string) => {
+  const found = wrapperPart(words)?.matchAll(new RegExp(environmentWrapper, "g"));
+  return found && [...new Set([...found].map((match) => match[1]))].join("`, `");
+};
 /** The shell's `exec` can clear the environment too; `gh extension exec` also spells the word. */
 const execWord = /(?:^|[^\w.-])exec(?![\w.-])/g;
 
@@ -228,15 +234,16 @@ const escapedLetters = /\$'[^']*\\[xuUc0-7]/;
 const unquoted = (command: string) => command.replace(/\\\r?\n/g, "").replace(/\$(?=["'])/g, "").replace(/["'\\]/g, "");
 
 /**
- * Whether gh may read another config than the one the agent's environment names: the command names a variable that
- * moves it other than to read it, or uses a wrapper that can change the user or the environment, also when quotes or
+ * The words that may make gh read another config than the one the agent's environment names: a variable that
+ * moves it other than to read it, or a wrapper that can change the user or the environment, also when quotes or
  * escapes split those words. `exec` may appear only once for each `gh extension exec` call the shell reader found. The
  * guard does not follow the shell's assignments, exports, tildes and unsets; it refuses them.
  */
-function movesGhConfig(command: string, extensionExecs: number): boolean {
+function movesGhConfig(command: string, extensionExecs: number): string | undefined {
   const words = unquoted(command);
-  return escapedLetters.test(command) || configVariable.test(words.replace(configRead, "")) || runsWrapper(words)
-    || (words.match(execWord)?.length ?? 0) > extensionExecs;
+  if (escapedLetters.test(command)) return "$'…'";
+  return configVariable.exec(words.replace(configRead, ""))?.[0] ?? wrappersIn(words)
+    ?? ((words.match(execWord)?.length ?? 0) > extensionExecs ? "exec" : undefined);
 }
 
 /** gh's aliases from the config the agent's environment names; undefined when the guard cannot tell what gh reads. */
@@ -551,7 +558,8 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
     const stack = stackArgs(call.name, call.args);
     const ghArgs = ghArguments(call);
     if ((stack && makesAlias(stack)) || (ghArgs && (call.name !== "gh" || ghAliasHidesStack(ghArgs)))) return aliasReason(person);
-    if (ghArgs && movesGhConfig(command, extensionExecs)) return configReason(person);
+    const moved = ghArgs && movesGhConfig(command, extensionExecs);
+    if (moved) return configReason(moved, person);
     if (ghArgs && !expandedGh(ghArgs)) return aliasReason(person);
     if (stack) forced += stackPushes(stack, () => repoAt(directory, []));
     if (call.name !== "git") continue;
