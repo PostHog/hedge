@@ -214,16 +214,20 @@ const wrapperWordsAreData = ([command = "", ...args]: string[]) => {
   while (args[at] === "-C") at += 2;
   return gitDataCommands.has(args[at] ?? "") && args.every((arg) => !runsProgram.test(arg) && (!environmentWrapper.test(arg) || refLike.test(arg)));
 };
-const wrapperPart = (words: string) => words.split(commandBreak).find((part) => {
-  if (!environmentWrapper.test(part)) return false;
+const splitCall = (part: string) => {
   const tokens = part.trim().split(/\s+/);
   const at = tokens.findIndex((token) => !beforeCommand.test(token));
-  return at < 0 || tokens.slice(0, at).some((token) => environmentWrapper.test(token)) || !wrapperWordsAreData(tokens.slice(at));
+  return at < 0 ? { before: tokens, call: [] } : { before: tokens.slice(0, at), call: tokens.slice(at) };
+};
+const wrapperPart = (words: string) => words.split(commandBreak).find((part) => {
+  if (!environmentWrapper.test(part)) return false;
+  const { before, call } = splitCall(part);
+  return before.some((token) => environmentWrapper.test(token)) || !wrapperWordsAreData(call);
 });
 /** The wrapper to name in the refusal. In a Git call, a branch name such as `fix/env` is named only when nothing else is one. */
 const wrapperIn = (words: string) => {
   const part = wrapperPart(words);
-  const other = part && /^\s*git\s/.test(part) ? part.split(/\s+/).find((token) => environmentWrapper.test(token) && !refLike.test(token)) : undefined;
+  const other = part && basename(splitCall(part).call[0] ?? "") === "git" ? part.split(/\s+/).find((token) => environmentWrapper.test(token) && !refLike.test(token)) : undefined;
   return (other ?? part)?.match(environmentWrapper)?.[1];
 };
 /** The shell's `exec` can clear the environment too; `gh extension exec` also spells the word. */
