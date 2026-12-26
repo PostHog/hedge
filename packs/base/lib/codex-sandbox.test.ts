@@ -37,7 +37,7 @@ function ubuntu({ restrict = "1", container = false, codex = "home" as "home" | 
   if (codex !== "none")
     write(
       codex === "home" ? join(home, ".local/bin/codex") : join(bin, "codex"),
-      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ ! -e "${state}/hangs" ] || { sh -c "trap '' TERM; sleep 8; :"; exit 1; }\n[ ! -e "${state}/silent" ] || { sleep 8 & exit 3; }\n[ ! -e "${state}/no-exec" ] || { echo "${noExec}" >&2; exit 1; }\n[ ! -e "${state}/full-limit" ] || { echo "${outOfNamespaces}" >&2; exit 1; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
+      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/interrupted" ] || { echo started; kill -TERM "$(ps -o ppid= -p $PPID | tr -d ' ')"; exit 1; }\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ ! -e "${state}/hangs" ] || { sh -c "trap '' TERM; sleep 8; :"; exit 1; }\n[ ! -e "${state}/silent" ] || { sleep 8 & exit 3; }\n[ ! -e "${state}/no-exec" ] || { echo "${noExec}" >&2; exit 1; }\n[ ! -e "${state}/full-limit" ] || { echo "${outOfNamespaces}" >&2; exit 1; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
       0o755,
     );
   stub(
@@ -53,11 +53,11 @@ esac`,
   stub("apparmor_parser", `[ "$1" = -r ] && cp "$2" "${state}/loaded"`);
   stub("install", `[ ! -e "${state}/full" ] || { rm "${state}/full"; for last; do :; done; printf 'profile bw' > "$last"; exit 1; }\nexec /usr/bin/install "$@"`);
   stub("sudo", `[ "$1 $2 $3" = "-u someone -H" ] || exit 1\nshift 3\nPATH=/usr/bin:/bin HOME="${home}" exec "$@"`);
-  write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/interrupted" ] || { kill -TERM $PPID; exit 1; }\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; shift 3; exec /usr/bin/timeout -s KILL 0.2 "$@"; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
+  write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; shift 3; exec /usr/bin/timeout -s KILL 0.2 "$@"; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
   const run = (...args: string[]) => runWith({}, ...args);
   const runWith = (env: Record<string, string>, ...args: string[]) => {
     const result = Bun.spawnSync(["sh", script, ...args], { cwd: bin, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root, TMPDIR: tmp, ...env }, stdout: "pipe", stderr: "pipe" });
-    return { code: result.exitCode, stdout: result.stdout.toString().trim(), stderr: result.stderr.toString().trim() };
+    return { code: result.exitCode, signal: result.signalCode, stdout: result.stdout.toString().trim(), stderr: result.stderr.toString().trim() };
   };
   const calls = () => (existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8") : "").split("\n").filter(Boolean);
   return { profile, tmp, run, runWith, limit: () => readFileSync(join(state, "limit"), "utf8").trim(), calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
@@ -105,12 +105,10 @@ describe("codex-sandbox.sh", () => {
     if (reason === "hangs") expect(box.limit()).toBe("-s KILL 20");
   });
 
-  test("leaves no temporary file when a signal ends the check", () => {
+  test("leaves no temporary file when a signal ends the check while Codex runs", () => {
     const box = ubuntu();
     box.flag("interrupted");
-    const result = box.run("--check");
-    expect(result.code).not.toBe(waitsForPerson);
-    expect(result.stderr).toBe("");
+    expect(box.run("--check").signal).toBe("SIGTERM");
     expect(readdirSync(box.tmp)).toEqual([]);
   });
 
