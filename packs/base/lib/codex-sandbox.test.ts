@@ -53,7 +53,7 @@ esac`,
   stub("apparmor_parser", `[ "$1" = -r ] && cp "$2" "${state}/loaded"`);
   stub("install", `[ ! -e "${state}/full" ] || { rm "${state}/full"; for last; do :; done; printf 'profile bw' > "$last"; exit 1; }\nexec /usr/bin/install "$@"`);
   stub("sudo", `[ "$1 $2 $3" = "-u someone -H" ] || exit 1\nshift 3\nPATH=/usr/bin:/bin HOME="${home}" exec "$@"`);
-  write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; shift 3; exec /usr/bin/timeout -s KILL 0.2 "$@"; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
+  write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/interrupted" ] || { kill -TERM $PPID; exit 1; }\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; shift 3; exec /usr/bin/timeout -s KILL 0.2 "$@"; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
   const run = (...args: string[]) => runWith({}, ...args);
   const runWith = (env: Record<string, string>, ...args: string[]) => {
     const result = Bun.spawnSync(["sh", script, ...args], { cwd: bin, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root, TMPDIR: tmp, ...env }, stdout: "pipe", stderr: "pipe" });
@@ -103,6 +103,19 @@ describe("codex-sandbox.sh", () => {
     expect(readdirSync(box.tmp)).toEqual([]);
     expect(result.code).toBe(waitsForPerson);
     if (reason === "hangs") expect(box.limit()).toBe("-s KILL 20");
+  });
+
+  test("leaves no temporary file when a signal ends the check", () => {
+    const box = ubuntu();
+    box.flag("interrupted");
+    const result = box.run("--check");
+    expect(result.code).not.toBe(waitsForPerson);
+    expect(result.stderr).toBe("");
+    expect(readdirSync(box.tmp)).toEqual([]);
+  });
+
+  test("a machine without a temporary folder gets the To do line, which stops nothing", () => {
+    expect(ubuntu().runWith({ TMPDIR: "/nowhere" }, "--check").code).toBe(waitsForPerson);
   });
 
   test("finds a Codex on a relative PATH entry", () => {

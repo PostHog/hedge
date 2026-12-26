@@ -23,8 +23,9 @@ if [ "${1:-}" = --check ]; then
   cd /
   status=0
   # A child can outlive the limit, because not every timeout kills the group. It would hold a pipe open, but not a file.
-  log=$(mktemp)
-  exec 3>"$log" 4<"$log"
+  log=$(mktemp) || exit 4
+  exec 3>"$log"
+  exec 4<"$log"
   rm "$log"
   timeout -s KILL 20 "$codex" sandbox -P :read-only -- true >&3 2>&1 || status=$?
   out=$(cat <&4)
