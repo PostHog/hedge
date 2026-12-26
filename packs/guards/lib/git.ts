@@ -417,19 +417,19 @@ function shortSkipsHooks(arg: string): { skips: boolean; takesNext: boolean } {
   return { skips: false, takesNext: false };
 }
 
-function commitOptions(args: string[]): { skipsHooks: boolean; end: number } {
+function skipsCommitHooks(args: string[]): boolean {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (arg === "--") return { skipsHooks: false, end: index };
-    if (arg === "--no-verify") return { skipsHooks: true, end: args.length };
+    if (arg === "--") return false;
+    if (arg === "--no-verify") return true;
     if (commitValued.has(arg)) index++;
     else if (/^-[A-Za-z]+$/.test(arg)) {
       const { skips, takesNext } = shortSkipsHooks(arg);
-      if (skips) return { skipsHooks: true, end: args.length };
+      if (skips) return true;
       if (takesNext) index++;
     }
   }
-  return { skipsHooks: false, end: args.length };
+  return false;
 }
 
 type Push = { remote?: string; refspecs: string[]; force: boolean; lease: boolean; all: boolean; tags: boolean; deletes: boolean; noVerify: boolean; dryRun: boolean };
@@ -532,12 +532,16 @@ function targets(push: Push, repo: Repo, remote: string | undefined): Target[] {
 const braceReason = (person: string) => "Hedge blocked this command: a brace expansion such as `{a,b}` can add a Git command, option or branch that the guard does not see. "
   + `Write each word out. If you are not sure, stop and ask ${person}.`;
 
+/** Text that a brace expansion can turn into a word that starts with a dash. A range such as `{+..0}` can hold a dash too. */
+const mayStartWithDash = /(?:^|[{,}])-|\{[^,{}]+\.\./;
+
 /** Whether a brace expansion can change the subcommand, name a branch to push, or add an option to a call that this guard reads. */
 function bracesHideOptions({ bare }: Command, sub: string | undefined, args: string[]): boolean {
   const start = bare.length - args.length;
   if (bare.slice(1, start).some((word) => brace.test(word))) return true;
-  const end = sub === "commit" ? commitOptions(args).end : sub === "push" || sub === "merge" ? args.length : 0;
-  return bare.slice(start, start + end).some((word, index) => brace.test(word) && (sub === "push" || /^_*\{/.test(word) || args[index]!.startsWith("-")));
+  if (sub !== "commit" && sub !== "push" && sub !== "merge") return false;
+  const pushes = sub === "push" && !parsePush(args).dryRun;
+  return args.some((arg, index) => brace.test(bare[start + index]!) && (pushes || mayStartWithDash.test(arg)));
 }
 
 const forcesWithoutLease = (push: Push, repo: Repo, remote: string | undefined) =>
@@ -572,7 +576,7 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
     if (bracesHideOptions(call, sub, args)) return braceReason(person);
     if (sub !== "commit" && sub !== "push" && sub !== "merge") continue;
     if (settings.some((setting) => /^core\.hookspath=/i.test(setting))) return hooksReason(person);
-    if (sub === "commit" && commitOptions(args).skipsHooks) return hooksReason(person);
+    if (sub === "commit" && skipsCommitHooks(args)) return hooksReason(person);
     if (sub === "merge" && args.includes("--no-verify")) return hooksReason(person);
     if (sub !== "push") continue;
     const push = parsePush(args);

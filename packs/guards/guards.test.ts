@@ -415,6 +415,8 @@ describe("the encoded code guard", () => {
     `ssh box '((a) ); bash -c "$(echo ${shell} | base64 -d)"'`,
     `ssh box 'echo $[1]; bash -s' <<'EOF'\necho ${shell} | base64 -d | sh\nEOF`,
     `ssh box 'echo $[1]; python3 -' <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
+    `echo ${shell} | base64 -d | ssh node 'echo $[1]; bash'`,
+    `ssh node 'echo $[1]; echo ${shell} | base64 -d | sh'`,
   ])("refuses decoded code around text that the shell reader refuses: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -590,6 +592,12 @@ describe("the encoded code guard", () => {
     `echo ${python} | base64 -d | ssh box 'cat > /tmp/check.txt'`,
     `echo "import base64; exec(base64.b64decode('${python}'))" > /dev/null | docker exec -i worker python3 -`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))" -c "print(1)"`,
+    `awk '{print "bash"; print toupper($1)}' <<< "it's fine"`,
+    `base64 -d | awk '{ print length($0); print "sh" }'`,
+    `base64 -d < records.b64 | awk '{ print "bash"; print toupper($1) }'`,
+    `base64 -d | sed -E "s/(bash)/shell (x y)/g"`,
+    `base64 -d | node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log("python")'`,
+    `base64 -d a.b64 | docker exec -i db psql -c "SELECT length('bash'), ('it''s')"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
@@ -836,6 +844,17 @@ describe("the gh guard", () => {
   });
 
   test.each([
+    ["cat <<< a <<< b", "Keep one."],
+    ["echo a | cat <<< b", "Give the command one input."],
+    ["echo $[1]", "Use `$((…))`, or put the text in single quotes."],
+    ["a[ 1]=b", "Quote the index."],
+    ["a=(b)c", "Put a space or a `;` after the `)`."],
+    ["echo $(time -p case a in a) echo b;; esac)", "Quote the word, or move the `case` out of the substitution."],
+  ])("says how to write %j plainly", (command, advice) => {
+    expect(refusal(command)).toEndWith(` ${advice}`);
+  });
+
+  test.each([
     "for((i=0;i<2;i++)); do echo $i; done",
     "if((a > 1)); then echo b; fi; if(true); then echo c; fi",
     "echo $(( (a + b[1]) * $(date +%s) / 2 )) \"$((${#a} - 1))\"",
@@ -864,6 +883,10 @@ describe("the gh guard", () => {
     "a=$(rg case in src; echo case in b) && echo {c}",
     "a=$(echo case\necho in b)",
     "a=$(rg case src\n{ echo b; echo c; } | sort)",
+    "echo \"$(echo case src; { echo 'ok'; })\"",
+    "echo \"$(echo case src; { echo \"b $c\" ${d}; })\"",
+    "[[ ab =~ ^(ab){1,3}$ ]]",
+    "a=$([[ $b == c || case == d ]] && echo e)",
   ])("reads common shell syntax: %j", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
@@ -1259,6 +1282,10 @@ describe("the Git guard", () => {
     "git commit ''-{a,v} -m x",
     "git commit -m -- {-a,-v}",
     "git push origin HEAD:{a,b}",
+    "git push --dry-run -{f,v} origin a",
+    "git push --dry-run origin {a,-f}",
+    "git commit {+..0}n -m x",
+    "git merge {--no-verify,a}",
   ])("refuses a brace expansion that can add a Git command, option or branch: %s", (command) => {
     expect(refusal(command)).toContain("brace expansion");
   });
@@ -1269,7 +1296,10 @@ describe("the Git guard", () => {
     "git commit -a -m x -- {src,docs}/index.md",
     "git show stash@{0}",
     "git log --format='{a,b}' -- {src,docs}",
-  ])("allows a brace expansion in a path: %s", (command) => {
+    "git commit -m x {a,b}.md",
+    "git merge {a,b}",
+    "git push --dry-run origin HEAD:refs/heads/{topic,next}",
+  ])("allows a brace expansion that adds no option and pushes nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
 
