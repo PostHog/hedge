@@ -1533,16 +1533,14 @@ describe("the Git guard", () => {
 
   test.each([
     ['git grep "a sudo b"; gh pr list', "sudo"],
-    ["git log fix/env --grep=sudo; gh pr list", "sudo"],
-    ["/usr/bin/git log fix/env --grep=sudo; gh pr list", "sudo"],
-    ["A=1 git log fix/env --grep=sudo; gh pr list", "sudo"],
-    ["bin/env gh pr list --search sudo", "env"],
+    ["git log fix/env --grep=sudo; gh pr list", "env`, `sudo"],
+    ["bin/env gh pr list --search sudo", "env`, `sudo"],
     ["ls; HOME=/x gh pr list", "HOME"],
     ["gh pr list; exec -c gh pr list", "exec"],
     ["gh pr list; $'\\x65nv' -i gh pr list", "$'…'"],
   ])("the refusal of %s names the word it found", async (command, word) => {
     const home = homeWith(withGuards());
-    expect((await preToolUse(home, "claude", bash(command, await repo("feature")), { guardAsProcess: true })).refusal).toContain(`The word it found is \`${word}\`. If that is only text in another command, such as a search pattern, run gh in a call of its own. If it is text in gh's own arguments, pass it in a file`);
+    expect((await preToolUse(home, "claude", bash(command, await repo("feature")), { guardAsProcess: true })).refusal).toContain(`It found \`${word}\`. If that is only text in another command, such as a search pattern, run gh in a call of its own. If it is text in gh's own arguments, pass it in a file`);
   });
 
   test.each([

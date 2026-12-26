@@ -6,10 +6,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### The `gh` refusal names the word it found
+### The `gh` refusal names the words it found
 
 - When the shell guards refuse a `gh` call because of a word such as `sudo`,
-  `env`, `exec` or `HOME`, the refusal now names that word. When the word is
+  `env`, `exec` or `HOME`, the refusal now names what it found. When that is
   only text in another command, it says to run `gh` in a call of its own. When
   it is text in the arguments of `gh`, it says to pass the text in a file or to
   leave the word out.
