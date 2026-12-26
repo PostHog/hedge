@@ -343,7 +343,7 @@ type Group = "commands" | "pattern" | "array" | "case pattern" | "case commands"
 /** The words in these groups and in `[[ … ]]` are data, although `parse` lists them as commands. */
 const notCommands = new Set<Group | undefined>(["pattern", "array", "case pattern"]);
 const forLoop = (token: Token | undefined) => token !== undefined && "word" in token && token.word.raw === "for";
-const plainGroup = /^\s+\w(?:[^(){'"`\\;&|]|\$\{|'[^']*'|"(?:[^"`\\$]|\$(?!\())*")*;/;
+const plainGroup = /^\s+\w(?:[^()'"`\\;&|]|'[^']*'|"(?:[^"`\\$]|\$(?!\())*"){0,200};/;
 const splitOperator = /[<>&|;(](?:\\\n)+[<>&|;()#!-]/y;
 const count = (text: string, char: string) => text.split(char).length - 1;
 

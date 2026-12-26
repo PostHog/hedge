@@ -532,7 +532,7 @@ function targets(push: Push, repo: Repo, remote: string | undefined): Target[] {
 const braceReason = (person: string) => "Hedge blocked this command: a brace expansion such as `{a,b}` can add a Git command, option or branch that the guard does not see. "
   + `Write each word out. If you are not sure, stop and ask ${person}.`;
 
-/** Text that a brace expansion can turn into a word that starts with a dash. A range such as `{+..0}` can hold a dash too. */
+/** A dash that a brace expansion can put first in a word. A range such as `{+..0}` can hold a dash too. */
 const mayStartWithDash = /(?:^|[{,}])-|\{[^,{}]+\.\./;
 
 /** Whether a brace expansion can change the subcommand, name a branch to push, or add an option to a call that this guard reads. */
@@ -541,7 +541,11 @@ function bracesHideOptions({ bare }: Command, sub: string | undefined, args: str
   if (bare.slice(1, start).some((word) => brace.test(word))) return true;
   if (sub !== "commit" && sub !== "push" && sub !== "merge") return false;
   const pushes = sub === "push" && !parsePush(args).dryRun;
-  return args.some((arg, index) => brace.test(bare[start + index]!) && (pushes || mayStartWithDash.test(arg)));
+  const end = args.findIndex((arg, index) => arg === "--" && !args[index - 1]?.startsWith("-"));
+  return args.some((arg, index) => {
+    const word = bare[start + index]!;
+    return brace.test(word) && (pushes || ((end < 0 || index < end) && (arg.startsWith("-") || (/^_*\{/.test(word) && mayStartWithDash.test(arg)))));
+  });
 }
 
 const forcesWithoutLease = (push: Push, repo: Repo, remote: string | undefined) =>
