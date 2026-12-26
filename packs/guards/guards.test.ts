@@ -896,6 +896,7 @@ describe("the gh guard", () => {
     `echo "$(echo case src; { echo ${"a".repeat(900)}; })"`,
     "echo \"$(echo case src; { echo \"b $c\" ${d}; })\"",
     "[[ ab =~ ^(ab){1,3}$ ]]",
+    "[[ ((gh =~ ^[a-z]{1,2}$)) ]]",
     "cat <<'E'\n$[1]\nE",
     "cat <<E\na",
     "cat <<E\na\nE\n(echo b; echo c)",
