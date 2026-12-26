@@ -789,58 +789,38 @@ describe("the gh guard", () => {
     expect(refusal(command)).toBeUndefined();
   });
 
-  test.each([
-    "cat <<E\\\nF\na\nEF",
-    "cat <<\"a\\$b\"\na\na$b",
-    "cat <<'E'\r\na\nE\r",
-    "cat <<'E'\u00a0\na\nE\u00a0",
-    "cat <<'E'\f\na\nE\f",
-    "cat <<$(echo)\na",
-    "cat <<E(\na\nE(",
-    "cat <<E\n\\\nE\nE",
-    "cat <\\\n<E\na\nE",
-    "echo >\\\n& a",
-    "echo $\\\n(echo a)",
-    "echo \"$\\\n(echo a)\"",
-    "echo $(cat <<E)\na\nE",
-    "echo $(cat <<E\na\nE)\nE\n)",
-    "cat <<< a <<< b",
-    "cat <<A <<B\na\nA\nb\nB",
-    "echo a | sh <<< b",
-    "echo a | cat <<E\nb\nE",
-    "echo a | ; b",
-    "cat <<<; a",
-    "2<<E cat\na\nE",
-    "2&>a echo",
-    "{a}>b echo",
-    "echo a >&-b",
-    "echo a >! b",
-    "echo a &! b",
-    "echo a\u00a0#b",
-    "((echo a) )",
-    "echo $((echo a); echo b)",
-    "echo $(( 1 + ')' ))",
-    "echo $[1]",
-    "echo \"$[1]\"",
-    "echo ${ echo a; }",
-    "echo ${a:-<(echo b)}",
-    "echo ${a:-{}}",
-    "echo \"`echo \\\"a\\\"`\"",
-    "echo $$'\\'a'",
-    "a[ 1]=b",
-    "a=([ 1]=b)",
-    "a=(b)c",
-    "a=(b;c)",
-    "[[ a =~ (#) ]]",
-    "[[ a =~ (b #) ]]",
-    "echo *(e:'a':)",
-    "echo *(a #)",
-    "echo a(#b)",
-    "echo $(time -p case a in a) echo b;; esac)",
-    "echo $(case a in b|esac) echo b;; esac)",
-    "echo $( (case a in a) echo b) )",
-  ])("refuses syntax that it cannot read with certainty: %j", (command) => {
-    expect(refusal(command)).toContain("could not check it");
+  test.each(Object.entries({
+    "a heredoc end word that is not one plain or fully quoted word": ["cat <<E\\\nF\na\nEF", "cat <<\"a\\$b\"\na\na$b", "cat <<'E'\r\na\nE\r", "cat <<'E'\u00a0\na\nE\u00a0", "cat <<'E'\f\na\nE\f", "cat <<$(echo)\na", "cat <<E(\na\nE("],
+    "a line continuation at the end word of a heredoc": ["cat <<E\n\\\nE\nE"],
+    "a line continuation inside an operator": ["cat <\\\n<E\na\nE", "echo >\\\n& a"],
+    "a line continuation right after a `$`": ["echo $\\\n(echo a)", "echo \"$\\\n(echo a)\""],
+    "a heredoc that starts and has no body inside a substitution": ["echo $(cat <<E)\na\nE"],
+    "a heredoc line inside a substitution that starts with its end word and holds a `)`": ["echo $(cat <<E\na\nE)\nE\n)"],
+    "two heredocs or here-strings for one command": ["cat <<< a <<< b", "cat <<A <<B\na\nA\nb\nB"],
+    "a heredoc or here-string on a command that also reads a pipe": ["echo a | sh <<< b", "echo a | cat <<E\nb\nE"],
+    "a `|` or `<<<` with nothing after it": ["echo a | ; b", "cat <<<; a"],
+    "a number or a `{name}` in front of a redirect": ["2<<E cat\na\nE", "2&>a echo", "{a}>b echo"],
+    "text attached to a redirect": ["echo a >&-b", "echo a >! b"],
+    "a `&!`": ["echo a &! b"],
+    "a no-break space outside quotes": ["echo a\u00a0#b"],
+    "a `((` that is not plain arithmetic": ["((echo a) )", "echo $((echo a); echo b)", "echo $(( 1 + ')' ))"],
+    "the old `$[…]` arithmetic": ["echo $[1]", "echo \"$[1]\"", "sh 0<<'E'\necho $[1]\nE"],
+    "a `${` followed by a space or a `|`": ["echo ${ echo a; }"],
+    "a process substitution inside `${…}`": ["echo ${a:-<(echo b)}"],
+    "a `{` inside `${…}`": ["echo ${a:-{}}"],
+    "a `\\\"` inside backticks inside double quotes": ["echo \"`echo \\\"a\\\"`\""],
+    "a `$$` with a quote that ends in a backslash right after it": ["echo $$'\\'a'"],
+    "an array index with a space or an operator in it": ["a[ 1]=b", "a=([ 1]=b)", "a=(b) c[ 1]=d"],
+    "text right after the `)` of an array": ["a=(b)c"],
+    "an operator inside an array": ["a=(b;c)"],
+    "a `#` inside `[[ … ]]` or a pattern": ["[[ a =~ (#) ]]", "[[ a =~ (b #) ]]", "echo a(#b)"],
+    "a `(` in an argument that holds more than a plain pattern": ["echo *(e:'a':)", "echo *(a #)"],
+    "a `case` in an argument inside a substitution": ["echo $(time -p case a in a) echo b;; esac)", "echo $(time -p case a\nin a) echo b;; esac)", "echo $(time -p case a; in a) echo b;; esac)"],
+    "the word `esac` inside a substitution where the guards cannot place it": ["echo $(case a in b|esac) echo b;; esac)", "echo $(case a in (esac) echo b;; esac)"],
+    "a `)` inside a `case` that the guards cannot place": ["echo $( (case a in a) echo b) )"],
+  }).flatMap(([reason, commands]) => commands.map((command) => [command, reason])))("refuses syntax that it cannot read with certainty: %j has %s", (command, reason) => {
+    expect(refusal(command)).toMatch(/They cannot read that with certainty, .+\. [A-Z].+\.$/);
+    expect(refusal(command)).toContain(`could not check it, because it has ${reason}.`);
   });
 
   test.each([
@@ -858,14 +838,29 @@ describe("the gh guard", () => {
     "echo \\>a '>'b \"<\"c 2>/dev/null >&2 &> d",
     "diff <((cd a && ls)) <(ls b)",
     "cat <<< \"$a\" | sort",
+    "cat 0<<E\na\nE",
+    "a=(b 'c') d=(\"e\" f); a+=(b) d+=('e'); a[0]=b c=('d e')",
+    "f() { local a=(b 'c') d=(\"e\" f); }; declare -a a=(b 'c') d=(\"e\" f)",
+    "a=(src/{b,c}.ts); b=({3000..3005})",
+    "[[ $a =~ ^([0-9]{1,3})$ ]] && [[ $a =~ ^(b|)$ ]] && echo c",
+    "case $a in (\"b\") echo c;; ('d e'|f) echo g;; esac",
+    "case $a in b) echo c;; *.{d,e}) echo f;; esac",
+    "echo \"$(case $a in (\"b\") echo c;; ('d e'|f) echo g;; esac)\"",
+    "echo $(case $a in @(b|c)) echo d;& e) echo f;;& *) echo case | case g in g) cat;; esac;; esac)",
+    "echo \"$(grep case a.txt) in b\" input.txt",
+    "a=$(rg -n case src) && bun install",
+    "a=$(rg case in src; echo case in b) && echo {c}",
+    "a=$(echo case\necho in b)",
+    "a=$(rg case src\n{ echo b; echo c; } | sort)",
   ])("reads common shell syntax: %j", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
 
-  test("reads deeply nested arithmetic and a very long word in linear time", () => {
+  test("reads deep nesting, a very long word and many words that could be keywords in linear time", () => {
     const started = performance.now();
     expect(refusal(`echo ${"$((1+".repeat(30)}1${"))".repeat(30)}`)).toBeUndefined();
     expect(refusal(`echo ${"a".repeat(300_000)}`)).toBeUndefined();
+    expect(refusal(`echo $(echo ${"case ".repeat(20_000)})`)).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(2000);
   });
 

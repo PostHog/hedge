@@ -37,7 +37,7 @@ export type Command = {
 type Context = { env: ReadonlyMap<string, string>; inLoop: boolean; scope?: Scope; expands?: boolean; heavy?: true };
 type Word = { text: string; raw: string; bare: string; substitutions: string[]; processes: string[]; expands: boolean };
 type Heredoc = { delimiter: string; literal: boolean; stripTabs: boolean; body: string; substitutions: string[]; expands?: boolean };
-type Token = { word: Word } | { operator: string; at: number } | { heredoc: Heredoc } | { herestring: true };
+type Token = { word: Word } | { operator: string; at: number; inPattern?: boolean } | { heredoc: Heredoc } | { herestring: true };
 
 export const shellTools = new Set(["Bash", "exec_command", "shell", "shell_command", "local_shell"]);
 
@@ -52,7 +52,7 @@ export function shellCommand(input: Record<string, unknown> = {}) {
 export const nulWordReason = "Hedge blocked this command: a word in it holds a NUL character, such as `$'\\0'` decodes to. Bash cuts the word at the NUL, so the guards cannot tell which command or flag runs. Write the command without the NUL.";
 export const ansiEscapeReason = "Hedge blocked this command: a `$'…'` quote in it uses `\\c`, `\\u`, `\\U` or `\\x{…}`, or escapes bytes that are not whole UTF-8 characters. Bash versions and locales read these differently, so the guards cannot tell which words run. Write the text without these escapes.";
 export const localeQuoteReason = "Hedge blocked this command: it uses `$\"…\"` quoting, which Bash translates by the locale, so the guards cannot tell which words run. Use plain double quotes.";
-class ShellRefusal extends Error {}
+export class ShellRefusal extends Error {}
 const refuse = (reason: string): never => { throw new ShellRefusal(reason); };
 const unsure = (what: string, instead: string) => refuse(`Hedge blocked this command: the guards could not check it, because it has ${what}. They cannot read that with certainty, so they cannot tell which commands run. ${instead}`);
 
@@ -74,6 +74,7 @@ const declarations = new Set(["export", "declare", "typeset", "readonly", "local
 const loops = new Set(["for", "select", "while", "until"]);
 const tests = new Set(["if", "elif", "while", "until"]);
 const assignment = /^([A-Za-z_]\w*)=(.*)$/s;
+const assigns = /^\w+(?:\[.*\])?\+?=/s;
 const redirect = /^(\d+|&)?(>>|>\||>&|<&|<>|>|<)(?!\()/;
 const wrappers: Record<string, { valued: string[]; operands?: number; chdir?: string[] }> = {
   sudo: { chdir: ["-D", "--chdir"], valued: ["-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir", "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type", "-T", "--command-timeout", "-U", "--other-user"] },
@@ -339,7 +340,10 @@ function readBodies(text: string, start: number, pending: Heredoc[], inSubstitut
 }
 
 type Group = "commands" | "pattern" | "array" | "case pattern" | "case commands";
+/** The words in these groups are data, although `parse` lists them as commands. */
+const notCommands = new Set<Group | undefined>(["pattern", "array", "case pattern"]);
 const forLoop = (token: Token | undefined) => token !== undefined && "word" in token && token.word.raw === "for";
+const plainGroup = /^\s+\w[^()'"`\\;&|]*;/;
 const splitOperator = /[<>&|;(](?:\\\n)+[<>&|;()#!-]/y;
 const count = (text: string, char: string) => text.split(char).length - 1;
 
@@ -354,7 +358,10 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
   let word: Word | undefined;
   let commentAt: number | undefined;
   let place: "command" | "assignment" | "declaration" | "argument" = "command";
+  let afterArray: "assignment" | "declaration" = "assignment";
   let inTest = false;
+  // For each word of a command: whether it is a `case` that reads as an argument. After a word such as `time`, a shell may start one there.
+  let caseArguments: boolean[] = [];
   const append = (value: string, raw: string, substitutions: string[] = [], bare = "_", processes: string[] = [], expands = false) => {
     word ??= { text: "", raw: "", bare: "", substitutions: [], processes: [], expands: false };
     word.expands ||= expands;
@@ -366,29 +373,33 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
   };
   const caseWord = (raw: string) => {
     const group = groups.at(-1);
+    const before = tokens.at(-2);
     const inCase = group === "case pattern" || group === "case commands";
-    const after = tokens.at(-2);
-    if (raw === "case" && place === "argument" && !inCase && !/\si(?:\\\n)*n|\{/.test(text.slice(index))) return;
-    const known = place === "command" && !(after && "operator" in after && after.operator === "|" && inCase);
-    if (raw === "case" && known && group !== "case pattern" && /[\s\\]/.test(text[index] ?? "")) groups.push("case pattern");
-    else if (raw === "esac" && known && inCase) groups.pop();
-    else if (raw === "case" || inCase || place === "command") unsure(`the word \`${raw}\` inside a substitution where the guards cannot place it`, "Quote the word, or move the `case` out of the substitution.");
+    const opens = raw === "case" && group !== "case pattern" && !inTest && /[\s\\]/.test(text[index] ?? "");
+    const closes = raw === "esac" && inCase && !(before && "operator" in before && /^[|(]$/.test(before.operator));
+    if (place === "command" && opens) groups.push("case pattern");
+    else if (place === "command" && closes) groups.pop();
+    else if (substitution && ((place !== "argument" && place !== "declaration") || (raw === "esac" && group === "case pattern"))) unsure(`the word \`${raw}\` inside a substitution where the guards cannot place it`, "Quote the word, or move the `case` out of the substitution.");
   };
   const endWord = () => {
     if (!word) return;
     const { raw, bare } = word;
+    if (notCommands.has(groups.at(-1))) word.bare = "_";
     tokens.push({ word });
     word = undefined;
     if (/^\w*\[/.test(bare) && bare !== "[[" && count(bare, "[") > count(bare, "]") && (groups.at(-1) === "array" || (bare !== "[" && place !== "argument"))) unsure("an array index with a space or an operator in it", "Quote the index.");
     if (raw === "[[" && place === "command") inTest = true;
     else if (raw === "]]" && groups.at(-1) !== "pattern") inTest = false;
-    if (substitution && (raw === "case" || raw === "esac")) caseWord(raw);
+    if (substitution && caseArguments.at(-2) && /^(?:in$|\{[^}]*$)/.test(raw) && !(raw === "{" && plainGroup.test(text.slice(index)))) unsure("a `case` in an argument inside a substitution", "Quote the word, or move the `case` out of the substitution.");
+    caseArguments.push(raw === "case" && place !== "command");
+    if (raw === "case" || raw === "esac") caseWord(raw);
     if (place === "command" && reservedWords.has(raw)) return;
-    if (place !== "argument" && place !== "declaration") place = declarations.has(raw) ? "declaration" : assignment.test(raw) ? "assignment" : "argument";
+    if (place !== "argument" && place !== "declaration") place = declarations.has(raw) ? "declaration" : assigns.test(raw) ? "assignment" : "argument";
   };
-  const endDescriptor = () => {
+  const endDescriptor = (heredoc = false) => {
     const bare = word?.bare ?? "";
-    if (/^\{\w+\}$/.test(bare) || (/^\d+$/.test(bare) && place !== "argument")) unsure("a number or a `{name}` in front of a redirect", "Put the redirect after the command, with a plain descriptor number.");
+    if (heredoc && bare === "0") word = undefined;
+    else if (/^\{\w+\}$/.test(bare) || (/^\d+$/.test(bare) && place !== "argument")) unsure("a number or a `{name}` in front of a redirect", "Put the redirect after the command, with a plain descriptor number.");
     endWord();
   };
   const openGroup = (attached: string | undefined): Group => {
@@ -437,11 +448,11 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
       append(text.slice(index, end + 1), text.slice(index, end + 1), [program], "_", [program]);
       index = end + 1;
     } else if (text.startsWith("<<<", index)) {
-      endDescriptor();
+      endDescriptor(true);
       tokens.push({ herestring: true });
       index += 3;
     } else if (text.startsWith("<<", index)) {
-      endDescriptor();
+      endDescriptor(true);
       const stripTabs = text[index + 2] === "-";
       const { delimiter, literal, end } = readDelimiter(text, index + (stripTabs ? 3 : 2));
       const heredoc: Heredoc = { delimiter, literal, stripTabs, body: "", substitutions: [] };
@@ -453,6 +464,7 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
       tokens.push({ operator: "\n", at: commentAt ?? index });
       commentAt = undefined;
       if (group !== "array") place = "command";
+      if (caseArguments.at(-1)) caseArguments = [];
       index = readBodies(text, index + 1, pending, substitution, level);
     } else if ((char === "&" && (next === ">" || /[<>]$/.test(word?.bare ?? ""))) || (char === "|" && />$/.test(word?.bare ?? ""))) {
       if (char === "&" && next === ">" && !/[<>]$/.test(word?.bare ?? "")) endDescriptor();
@@ -464,8 +476,11 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
       endWord();
       index = end + 1;
     } else if (/[;&|()]/.test(char)) {
-      const opened = char === "(" ? openGroup(word?.raw) : undefined;
+      const attached = word?.raw;
+      const opened = char === "(" ? openGroup(attached) : undefined;
+      if (opened === "array") afterArray = place === "declaration" ? "declaration" : "assignment";
       endWord();
+      if (char !== ";" || caseArguments.at(-1)) caseArguments = [];
       const top = groups.at(-1);
       if (char === ")" && substitution && !top) {
         if (pending.length > 0) unsure("a heredoc that starts and has no body inside a substitution", "Close the heredoc before the `)`.");
@@ -473,13 +488,15 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
       }
       if (text.startsWith("&!", index)) unsure("a `&!`", "Use `&`.");
       const operator = operators.find((candidate) => text.startsWith(candidate, index))!;
-      if (opened && top !== "case pattern") groups.push(opened);
-      else if (char === ")" && top === "case commands") unsure("a `)` inside a `case` that the guards cannot place", "Move the `case` out of the substitution.");
+      if (opened && (top !== "case pattern" || attached !== undefined)) groups.push(opened);
       else if (char === ")" && top === "case pattern") groups[groups.length - 1] = "case commands";
-      else if (char === ")" && groups.pop() === "array" && !/[\s;&|<>)]/.test(next ?? " ")) unsure("text right after the `)` of an array", "Put a space or a `;` after the `)`.");
-      else if (operator === ";;" && top === "case commands") groups[groups.length - 1] = "case pattern";
-      place = [top, groups.at(-1)].some((each) => each === "pattern" || each === "array") ? "argument" : "command";
-      tokens.push({ operator, at: index });
+      else if (char === ")" && top === "case commands") {
+        if (substitution) unsure("a `)` inside a `case` that the guards cannot place", "Move the `case` out of the substitution.");
+      } else if (char === ")" && groups.pop() === "array" && !/[\s;&|<>)]/.test(next ?? " ")) unsure("text right after the `)` of an array", "Put a space or a `;` after the `)`.");
+      else if (top === "case commands" && /^;[;&|]/.test(text.slice(index, index + 2))) groups[groups.length - 1] = "case pattern";
+      const held = [top, groups.at(-1)].some((each) => each === "pattern" || each === "array");
+      place = char === ")" && top === "array" ? afterArray : held ? "argument" : "command";
+      tokens.push({ operator, at: index, ...(top === "pattern" && { inPattern: true }) });
       index += operator.length;
     } else {
       if (char === "\u00a0") unsure("a no-break space outside quotes", "Use a plain space, or quote the text.");
@@ -647,7 +664,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
   for (const token of tokenize(program).tokens) {
     if (piped && "operator" in token && token.operator === "\n") continue;
     if ((piped || hereString) && "operator" in token && (hereString || token.operator !== "(")) unsure("a `|` or `<<<` with nothing after it", "Write what it takes.");
-    piped = "operator" in token && /^\|&?$/.test(token.operator);
+    piped = "operator" in token && !token.inPattern && /^\|&?$/.test(token.operator);
     if (!("operator" in token)) closedGroup = false;
     const definition = opened && "operator" in token && token.operator === ")";
     opened = "operator" in token && token.operator === "(";
