@@ -77,7 +77,7 @@ describe("codex-sandbox.sh", () => {
 
   test("its check fails while Codex cannot start a sandboxed command, and changes nothing", () => {
     const box = ubuntu();
-    expect(box.run("--check")).toEqual({ code: waitsForPerson, stdout: "", stderr: expect.stringMatching(/^bwrap: loopback: [^\n]+\n.*run: sudo sh ~\/.local\/share\/hedge\/base\/codex-sandbox\.sh$/) });
+    expect(box.run("--check")).toEqual({ code: waitsForPerson, signal: undefined, stdout: "", stderr: expect.stringMatching(/^bwrap: loopback: [^\n]+\n.*run: sudo sh ~\/.local\/share\/hedge\/base\/codex-sandbox\.sh$/) });
     expect(box.calls()).toEqual([]);
   });
 
