@@ -411,6 +411,10 @@ describe("the encoded code guard", () => {
   test.each([
     `ssh box '((a) ); echo ${shell} | base64 -d | bash'`,
     `echo ${shell} | base64 -d | ssh box '((a) ); bash'`,
+    `echo ${shell} | base64 -d | ssh box 'echo a &! sudo -u b bash -s'`,
+    `ssh box '((a) ); bash -c "$(echo ${shell} | base64 -d)"'`,
+    `ssh box 'echo $[1]; bash -s' <<'EOF'\necho ${shell} | base64 -d | sh\nEOF`,
+    `ssh box 'echo $[1]; python3 -' <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
   ])("refuses decoded code around text that the shell reader refuses: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -535,6 +539,14 @@ describe("the encoded code guard", () => {
     `echo ${shell} | base64 -d | sh -c 'cat > out.txt'`,
     `echo ${python} | base64 -d | python3 -c "import sys; print(len(sys.stdin.read()))" -`,
     `echo ${python} | base64 -d | python3 count.py -`,
+    `base64 -d a.txt | awk '{ print substr($1, 2) }'`,
+    `base64 -d a.txt | awk '$1 == "python" { print toupper($2) }'`,
+    `base64 -d a.txt | sed "s/it's/it is/g"`,
+    `base64 -d a.txt | sed "s/bash's/sh's (\\"x\\")/"`,
+    `base64 -d a.txt | node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).a)'`,
+    `node -e 'console.log("python source", Buffer.from("a").toString("base64"))'`,
+    `psql -c "SELECT encode(body, 'base64') FROM events WHERE source = 'web'"`,
+    `sed -n "/python's base64 module/p" README.md`,
     `base64 -w0 script.py`,
     `gh api repos/o/r/contents/README.md --jq .content | base64 -d`,
     `python3 -c "import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)['content']).decode())"`,

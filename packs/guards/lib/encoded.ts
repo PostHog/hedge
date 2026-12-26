@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { lastProgramArgument } from "./download.ts";
-import { output, pipelinesIn, shellInput, shells, type Command } from "../../base/lib/shell-words.ts";
+import { output, pipelinesIn, shellInput, ShellRefusal, shells, type Command } from "../../base/lib/shell-words.ts";
 
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*)$/;
 const valuedLetters = "WX";
@@ -34,9 +34,31 @@ const encodedCodeReason = (person: string) => "Hedge blocked this command: it de
   + `If you are not sure, stop and ask ${person}.`;
 
 const decodesAndRuns = (program: string) => decodeCall.test(program) && runCall.test(program);
-/** For text the shell reader refuses: whether it names both a decoder and something that runs code. */
-const mayDecodeAndRun = (program: string) => (decodeCall.test(program) || /\b(?:g?base64|base32|basenc|xxd|openssl)\b/.test(program))
-  && (runCall.test(program) || /\b(?:ba|z|da|k|fi)?sh\b|\b(?:python|pypy|eval|source)/.test(program));
+// The shell reader also refuses most awk, JavaScript and SQL, so its refusal says nothing about what an argument runs.
+// These look in the refused text for a shell or Python where a shell would start it.
+const anyRunner = String.raw`(?:ba|z|da|k|fi)?sh|(?:python|pypy)[\d.]*`;
+const stdinRunner = new RegExp([
+  String.raw`(?:^|[;&|(){\n\`])[ \t]*(?:[\w!./=:@%+$~-]+[ \t]+)*(["']?)(?:[\w.~-]*/)*(${anyRunner})\1`,
+  String.raw`(?:[ \t]+(?:-[\w-]*|[\w./~-]*manage\.py|shell))*[ \t]*(?=$|[;&|()<}\n]|["'\`](?:$|[\s;&|()<}]))`,
+].join(""), "g");
+const stdinRunners = (program: string) => [...program.matchAll(stdinRunner)].map((match) => match[2]!);
+const substitutionRunner = new RegExp(String.raw`\b(?:${anyRunner}|eval|source)\s`);
+const decoder = /\b(?:g?base64|base32|basenc|xxd|openssl)\b/;
+const follows = (text: string, first: RegExp, then: RegExp) => first.test(text) && then.test(text.slice(text.search(first)));
+
+function mayDecodeAndRun(program: string): boolean {
+  if (decodesAndRuns(program)) return true;
+  let decoded = false;
+  let runsSubstitution = false;
+  for (const [, pipe, text = ""] of program.matchAll(/((?<!\|)\|&?\s*)?([^;&|\n]+)/g)) {
+    if (decoded && pipe && stdinRunners(text).length > 0) return true;
+    runsSubstitution ||= follows(text, substitutionRunner, /[$<]\(|`/);
+    decoded ||= decodeCall.test(text) || follows(text, decoder, /[ \t]-(?:-decode\b|[A-Za-z]*[dDru])/);
+    if (decoded && runsSubstitution) return true;
+  }
+  return false;
+}
+
 const runsItsStdin = (program: string) => /\bstdin\b/.test(program) && runCall.test(program);
 
 const djangoCommand = /(?:^|\/)(?:manage\.py|django-admin)$/;
@@ -163,8 +185,8 @@ function wrappedReaders(command: Command): Command[][] {
   return wrappedPrograms(command).map((program) => {
     try {
       return parse(program).flatMap((pipeline) => stdinReader(pipeline) ?? []);
-    } catch {
-      return [command];
+    } catch (error) {
+      return error instanceof ShellRefusal ? stdinRunners(program).map((name) => ({ ...command, name, args: [] })) : [];
     }
   });
 }
@@ -200,8 +222,8 @@ function opaqueRuns(pipeline: Command[], index: number, depth: number): boolean 
   return wrappedPrograms(command).some((program) => {
     try {
       return runsEncodedCode(program, depth + 1);
-    } catch {
-      return mayDecodeAndRun(program);
+    } catch (error) {
+      return error instanceof ShellRefusal && mayDecodeAndRun(program);
     }
   });
 }
