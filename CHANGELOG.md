@@ -6,6 +6,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Codex starts its sandbox on Ubuntu 24.04
+
+- On Ubuntu 24.04, AppArmor kept Codex's bundled `bwrap` from starting any
+  sandboxed command. `hedge doctor` now tries one, and while it fails, a To do
+  line gives a command that shows Codex's error and what to do. For AppArmor,
+  that is `sudo sh ~/.local/share/hedge/base/codex-sandbox.sh`.
+- The script installs Ubuntu's `bubblewrap` and Ubuntu's own AppArmor profile
+  for `/usr/bin/bwrap`. It leaves the restriction on for every other program.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or

@@ -721,6 +721,17 @@
       "on": [
         "linux"
       ]
+    },
+    {
+      "path": "lib/codex-sandbox.sh",
+      "target": ".local/share/hedge/base/codex-sandbox.sh",
+      "on": [
+        "linux"
+      ],
+      "plans": [
+        "codex",
+        "both"
+      ]
     }
   ],
   "jobs": [
@@ -902,6 +913,25 @@
       "on": [
         "linux"
       ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "codex-sandbox",
+      "on": [
+        "linux"
+      ],
+      "plans": [
+        "codex",
+        "both"
+      ],
+      "run": [
+        "sh",
+        "-c",
+        "[ ! -e \"$HOME/.local/share/hedge/base/codex-sandbox.sh\" ] || sh \"$HOME/.local/share/hedge/base/codex-sandbox.sh\" --check"
+      ],
+      "say": "Hedge cannot check whether Codex can start its sandbox, because ~/.local/share/hedge/base/codex-sandbox.sh does not run.",
+      "todo": "Codex cannot start a sandboxed command on this machine. To see why and what to do, run: sh ~/.local/share/hedge/base/codex-sandbox.sh --check"
     }
   ],
   "subcommands": {
