@@ -26,8 +26,8 @@ if [ "${1:-}" = --check ]; then
   [ "$status" != 0 ] || { echo "codex-sandbox: Codex starts a sandboxed command."; exit 0; }
   printf '%s\n' "${out:-codex sandbox printed nothing}" >&2
   case $status:$out in
-    *bwrap:*"Operation not permitted"* | *bwrap:*"Permission denied"*) echo "codex-sandbox: AppArmor restricts user namespaces on this machine. To install Ubuntu's bubblewrap and its AppArmor profile, run: sudo sh ~/.local/share/hedge/base/codex-sandbox.sh" >&2 ;;
-    137:*) echo "codex-sandbox: Codex did not answer in 20 seconds." >&2 ;;
+    *bwrap:*"Operation not permitted"* | *bwrap:*"uid map: Permission denied"*) echo "codex-sandbox: AppArmor restricts user namespaces on this machine. To install Ubuntu's bubblewrap and its AppArmor profile, run: sudo sh ~/.local/share/hedge/base/codex-sandbox.sh" >&2 ;;
+    137:*) echo "codex-sandbox: Codex ended with status 137. The 20 second limit of this check gives that status, and so does any other kill." >&2 ;;
     *) echo "codex-sandbox: Codex failed with status $status before it could start its sandbox. Fix the error above, then run hedge doctor." >&2 ;;
   esac
   # hedge doctor shows a check that ends with 4 as a To do line, which stops no other step.

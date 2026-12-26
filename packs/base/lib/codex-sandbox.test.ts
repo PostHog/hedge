@@ -13,6 +13,7 @@ beforeAll(async () => (engine = await engineSource()));
 const script = join(import.meta.dir, "codex-sandbox.sh");
 const packaged = "profile bwrap /usr/bin/bwrap flags=(attach_disconnected) {}\n";
 const blocked = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted";
+const noExec = "bwrap: execvp true: Permission denied";
 const outOfNamespaces = "bwrap: Creating new namespace failed: No space left on device";
 
 function write(path: string, text: string, mode = 0o644) {
@@ -35,7 +36,7 @@ function ubuntu({ restrict = "1", container = false, codex = "home" as "home" | 
   if (codex !== "none")
     write(
       codex === "home" ? join(home, ".local/bin/codex") : join(bin, "codex"),
-      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ ! -e "${state}/hangs" ] || { sh -c "trap '' TERM; sleep 20; :"; exit 1; }\n[ ! -e "${state}/silent" ] || exit 3\n[ ! -e "${state}/full-limit" ] || { echo "${outOfNamespaces}" >&2; exit 1; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
+      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ ! -e "${state}/hangs" ] || { sh -c "trap '' TERM; sleep 20; :"; exit 1; }\n[ ! -e "${state}/silent" ] || exit 3\n[ ! -e "${state}/no-exec" ] || { echo "${noExec}" >&2; exit 1; }\n[ ! -e "${state}/full-limit" ] || { echo "${outOfNamespaces}" >&2; exit 1; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
       0o755,
     );
   stub(
@@ -89,8 +90,9 @@ describe("codex-sandbox.sh", () => {
   test.each([
     ["old", "unexpected argument '-P'"],
     ["full-limit", outOfNamespaces],
-    ["hangs", "did not answer in 20 seconds"],
+    ["hangs", "The 20 second limit"],
     ["silent", "Codex failed with status 3"],
+    ["no-exec", noExec],
   ])("does not name the root step when Codex fails for another reason: %s", (reason, error) => {
     const box = ubuntu();
     box.flag(reason);
