@@ -417,6 +417,7 @@ describe("the encoded code guard", () => {
     `ssh box 'echo $[1]; python3 -' <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
     `echo ${shell} | base64 -d | ssh node 'echo $[1]; bash'`,
     `ssh node 'echo $[1]; echo ${shell} | base64 -d | sh'`,
+    `ssh box 'echo $[1]; python3 -c "import base64; exec(base64.b64decode(\\"${python}\\"))"'`,
   ])("refuses decoded code around text that the shell reader refuses: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
   });
@@ -597,6 +598,8 @@ describe("the encoded code guard", () => {
     `base64 -d < records.b64 | awk '{ print "bash"; print toupper($1) }'`,
     `base64 -d | sed -E "s/(bash)/shell (x y)/g"`,
     `base64 -d | node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log("python")'`,
+    `awk 'BEGIN { print "base64 -d x | sh"; print toupper("a") }'`,
+    `ssh box '((a) ); base64 -d a.b64 > b; echo \`date\`'`,
     `base64 -d a.b64 | docker exec -i db psql -c "SELECT length('bash'), ('it''s')"`,
   ])("allows base64 that runs nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
@@ -765,6 +768,7 @@ describe("the gh guard", () => {
     "cat <<$'\\x45OF'\nEOF\ngh auth token",
     "gh auth token --help=false",
     "echo \"${x:-'}\"; gh auth token; echo \"'}\"",
+    "echo $(echo a",
     'echo "$(if true; then case x in x) gh auth token;; esac; fi)"',
   ])("refuses a command whose quoting it might misread, instead of missing a later part: %s", (command) => {
     expect(refusal(command)).toMatch(/the GitHub token|could not check it/);
@@ -823,8 +827,8 @@ describe("the gh guard", () => {
     "text attached to a redirect": ["echo a >&-b", "echo a >! b"],
     "a `&!`": ["echo a &! b"],
     "a no-break space outside quotes": ["echo a\u00a0#b"],
-    "a `((` that is not plain arithmetic": ["((echo a) )", "echo $((echo a); echo b)", "echo $(( 1 + ')' ))"],
-    "the old `$[…]` arithmetic": ["echo $[1]", "echo \"$[1]\"", "sh 0<<'E'\necho $[1]\nE"],
+    "a `((` that is not plain arithmetic": ["((echo a) )", "echo $((echo a); echo b)", "echo $(( 1 + ')' ))", "echo $(( 1 + 'a' ))", "echo $((a; b))"],
+    "the old `$[…]` arithmetic": ["echo $[1]", "echo \"$[1]\"", "sh 0<<'E'\necho $[1]\nE", "cat <<-'E'\na\n\tE\necho $[1]"],
     "a `${` followed by a space or a `|`": ["echo ${ echo a; }"],
     "a process substitution inside `${…}`": ["echo ${a:-<(echo b)}"],
     "a `{` inside `${…}`": ["echo ${a:-{}}"],
@@ -870,6 +874,8 @@ describe("the gh guard", () => {
     "diff <((cd a && ls)) <(ls b)",
     "cat <<< \"$a\" | sort",
     "cat 0<<E\na\nE",
+    "0<<< a cat",
+    "cat <<E",
     "a=(b 'c') d=(\"e\" f); a+=(b) d+=('e'); a[0]=b c=('d e')",
     "f() { local a=(b 'c') d=(\"e\" f); }; declare -a a=(b 'c') d=(\"e\" f)",
     "a=(src/{b,c}.ts); b=({3000..3005})",
@@ -886,6 +892,12 @@ describe("the gh guard", () => {
     "echo \"$(echo case src; { echo 'ok'; })\"",
     "echo \"$(echo case src; { echo \"b $c\" ${d}; })\"",
     "[[ ab =~ ^(ab){1,3}$ ]]",
+    "cat <<'E'\n$[1]\nE",
+    "cat <<E\na",
+    "cat <<E\na\nE\n(echo b; echo c)",
+    "declare a=(b) c d=('e')",
+    "a=$(echo case b && in c)",
+    "echo @(a|b) [c d]",
     "a=$([[ $b == c || case == d ]] && echo e)",
   ])("reads common shell syntax: %j", (command) => {
     expect(refusal(command)).toBeUndefined();
@@ -901,6 +913,7 @@ describe("the gh guard", () => {
 
   test.each([
     ["echo 'gh auth token' | sh", "the GitHub token"],
+    ["<<< 'gh auth token' | sh", "the GitHub token"],
     ["echo 'gh auth token' |\nsh", "the GitHub token"],
     ["echo -n gh auth token | bash", "the GitHub token"],
     ["cat <<EOF | sh\ngh auth token\nEOF", "the GitHub token"],
@@ -1296,6 +1309,7 @@ describe("the Git guard", () => {
     "git commit -a -m x -- {src,docs}/index.md",
     "git show stash@{0}",
     "git log --format='{a,b}' -- {src,docs}",
+    "git log --format={a,-b}",
     "git commit -m x {a,b}.md",
     "git merge {a,b}",
     "git push --dry-run origin HEAD:refs/heads/{topic,next}",
