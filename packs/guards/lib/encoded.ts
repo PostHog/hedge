@@ -34,8 +34,19 @@ const encodedCodeReason = (person: string) => "Hedge blocked this command: it de
   + `If you are not sure, stop and ask ${person}.`;
 
 const decodesAndRuns = (program: string) => decodeCall.test(program) && runCall.test(program);
-// The shell reader also refuses most awk, JavaScript and SQL, so its refusal says nothing about what an argument runs.
-// These look in the refused text for a shell or Python where a shell would start it.
+/** Tools whose arguments are programs, queries or data in another language than shell. */
+const otherLanguage = new Set(["awk", "gawk", "mawk", "nawk", "sed", "gsed", "node", "nodejs", "bun", "deno", "perl", "ruby", "php", "lua", "Rscript", "osascript", "jq", "yq", "psql", "mysql", "mariadb", "sqlite3", "duckdb", "clickhouse", "clickhouse-client", "curl"]);
+
+/** These take shell text themselves, so a word such as `node` after them is a host, a user or a session. */
+const takesShell = new Set(["ssh", "su", "runuser", "tmux", "screen", "watch", "script", "parallel"]);
+
+/** Whether an argument that the shell reader refuses can be a shell program. */
+function mayBeShell({ name, args }: Command, program: string): boolean {
+  const before = [name, ...args.slice(0, Math.max(0, args.indexOf(program))).map((arg) => basename(arg))];
+  return before.some((word) => takesShell.has(word)) || !before.some((word) => otherLanguage.has(word));
+}
+
+// These look in a refused shell program for a shell or Python where a shell would start it.
 const anyRunner = String.raw`(?:ba|z|da|k|fi)?sh|(?:python|pypy)[\d.]*`;
 const stdinRunner = new RegExp([
   String.raw`(?:^|[;&|(){\n\`])[ \t]*(?:[\w!./=:@%+$~-]+[ \t]+)*(["']?)(?:[\w.~-]*/)*(${anyRunner})\1`,
@@ -186,7 +197,7 @@ function wrappedReaders(command: Command): Command[][] {
     try {
       return parse(program).flatMap((pipeline) => stdinReader(pipeline) ?? []);
     } catch (error) {
-      return error instanceof ShellRefusal ? stdinRunners(program).map((name) => ({ ...command, name, args: [] })) : [];
+      return error instanceof ShellRefusal && mayBeShell(command, program) ? stdinRunners(program).map((name) => ({ ...command, name, args: [] })) : [];
     }
   });
 }
@@ -223,7 +234,7 @@ function opaqueRuns(pipeline: Command[], index: number, depth: number): boolean 
     try {
       return runsEncodedCode(program, depth + 1);
     } catch (error) {
-      return error instanceof ShellRefusal && mayDecodeAndRun(program);
+      return error instanceof ShellRefusal && mayBeShell(command, program) && mayDecodeAndRun(program);
     }
   });
 }
