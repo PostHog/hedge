@@ -18,14 +18,20 @@ if [ "${1:-}" = --check ]; then
   { [ -x "$codex" ] && restricted; } || exit 0
   # Inside Codex's sandbox the sandbox works, and a second one cannot start in it.
   [ -z "${CODEX_SANDBOX_NETWORK_DISABLED:-}" ] || exit 0
+  case $codex in /*) ;; *) codex=$PWD/$codex ;; esac
   # Codex skips a bwrap below the current directory, except below /.
   cd /
-  out=$(timeout -k 5 20 "$codex" sandbox -P :read-only -- true 2>&1) && { echo "codex-sandbox: Codex starts a sandboxed command."; exit 0; }
-  printf '%s\n' "${out:-codex sandbox gave no answer in 20 seconds}" >&2
-  # 4 tells hedge doctor that this waits for a person, who runs the root step below. It helps only when bwrap lacked a
-  # permission, not with an older Codex without -P, a broken config.toml or a full namespace limit.
-  case $out in *bwrap:*"Operation not permitted"* | *bwrap:*"Permission denied"*) exit 4 ;; esac
-  exit 1
+  status=0
+  out=$(timeout -s KILL 20 "$codex" sandbox -P :read-only -- true 2>&1) || status=$?
+  [ "$status" != 0 ] || { echo "codex-sandbox: Codex starts a sandboxed command."; exit 0; }
+  printf '%s\n' "${out:-codex sandbox printed nothing}" >&2
+  case $status:$out in
+    *bwrap:*"Operation not permitted"* | *bwrap:*"Permission denied"*) echo "codex-sandbox: AppArmor restricts user namespaces on this machine. To install Ubuntu's bubblewrap and its AppArmor profile, run: sudo sh ~/.local/share/hedge/base/codex-sandbox.sh" >&2 ;;
+    137:*) echo "codex-sandbox: Codex did not answer in 20 seconds." >&2 ;;
+    *) echo "codex-sandbox: Codex failed with status $status before it could start its sandbox. Fix the error above, then run hedge doctor." >&2 ;;
+  esac
+  # hedge doctor shows a check that ends with 4 as a To do line, which stops no other step.
+  exit 4
 fi
 
 restricted || { echo "codex-sandbox: nothing to do. AppArmor does not restrict user namespaces here."; exit 0; }
@@ -48,7 +54,7 @@ apparmor_parser -r "$profile"
 ready="codex-sandbox: Ubuntu's bwrap and its AppArmor profile are in place"
 started=
 if [ -n "${SUDO_USER:-}" ] && ! started=$(sudo -u "$SUDO_USER" -H sh "$0" --check); then
-  echo "$ready, but Codex still cannot start a sandboxed command. The line above says why." >&2
+  echo "$ready, but Codex still cannot start a sandboxed command. The lines above say why." >&2
   exit 1
 fi
 # sudo can hide a Codex that is only on the caller's PATH, so no answer is not a success.

@@ -10,9 +10,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 - On Ubuntu 24.04, AppArmor kept Codex's bundled `bwrap` from starting any
   sandboxed command. `hedge doctor` now tries one, and while it fails, a To do
-  line gives the command that fixes it as root:
-  `sudo sh ~/.local/share/hedge/base/codex-sandbox.sh`. When Codex fails for
-  another reason, doctor says that it cannot tell and how to see the error.
+  line gives a command that shows Codex's error and what to do. For AppArmor,
+  that is `sudo sh ~/.local/share/hedge/base/codex-sandbox.sh`.
 - The script installs Ubuntu's `bubblewrap` and Ubuntu's own AppArmor profile
   for `/usr/bin/bwrap`. It leaves the restriction on for every other program.
 

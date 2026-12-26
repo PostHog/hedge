@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { type AvailableSource, waitsForPerson } from "../../../src/pack/types.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { devbox, engineSource, mac, resolveEngine } from "../../../src/testing/packs.ts";
@@ -35,7 +35,7 @@ function ubuntu({ restrict = "1", container = false, codex = "home" as "home" | 
   if (codex !== "none")
     write(
       codex === "home" ? join(home, ".local/bin/codex") : join(bin, "codex"),
-      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ ! -e "${state}/full-limit" ] || { echo "${outOfNamespaces}" >&2; exit 1; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
+      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ ! -e "${state}/hangs" ] || { sh -c "trap '' TERM; sleep 20; :"; exit 1; }\n[ ! -e "${state}/silent" ] || exit 3\n[ ! -e "${state}/full-limit" ] || { echo "${outOfNamespaces}" >&2; exit 1; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
       0o755,
     );
   stub(
@@ -51,14 +51,14 @@ esac`,
   stub("apparmor_parser", `[ "$1" = -r ] && cp "$2" "${state}/loaded"`);
   stub("install", `[ ! -e "${state}/full" ] || { rm "${state}/full"; for last; do :; done; printf 'profile bw' > "$last"; exit 1; }\nexec /usr/bin/install "$@"`);
   stub("sudo", `[ "$1 $2 $3" = "-u someone -H" ] || exit 1\nshift 3\nPATH=/usr/bin:/bin HOME="${home}" exec "$@"`);
-  write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; exit 124; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
+  write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; shift 3; exec /usr/bin/timeout -s KILL 1 "$@"; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
   const run = (...args: string[]) => runWith({}, ...args);
   const runWith = (env: Record<string, string>, ...args: string[]) => {
-    const result = Bun.spawnSync(["sh", script, ...args], { env: { ...env, PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root }, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(["sh", script, ...args], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root, ...env }, stdout: "pipe", stderr: "pipe" });
     return { code: result.exitCode, stdout: result.stdout.toString().trim(), stderr: result.stderr.toString().trim() };
   };
   const calls = () => (existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8") : "").split("\n").filter(Boolean);
-  return { profile, run, runWith, limit: () => readFileSync(join(state, "limit"), "utf8").trim(), calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
+  return { bin, profile, run, runWith, limit: () => readFileSync(join(state, "limit"), "utf8").trim(), calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
 }
 
 describe("codex-sandbox.sh", () => {
@@ -66,7 +66,7 @@ describe("codex-sandbox.sh", () => {
     const plan = (ai: "claude" | "codex" | "both", machine = devbox) => resolveEngine([engine], { packs: ["base"], plan: ai }, machine);
     for (const ai of ["codex", "both"] as const) {
       const check = plan(ai).checks.find((item) => item.id === "codex-sandbox");
-      expect(check).toMatchObject({ run: ["sh", "-c", '[ ! -e "$HOME/.local/share/hedge/base/codex-sandbox.sh" ] || sh "$HOME/.local/share/hedge/base/codex-sandbox.sh" --check'], todo: expect.stringContaining("Run: sudo sh ~/.local/share/hedge/base/codex-sandbox.sh") });
+      expect(check).toMatchObject({ run: ["sh", "-c", '[ ! -e "$HOME/.local/share/hedge/base/codex-sandbox.sh" ] || sh "$HOME/.local/share/hedge/base/codex-sandbox.sh" --check'], todo: expect.stringContaining("run: sh ~/.local/share/hedge/base/codex-sandbox.sh --check") });
       const file = plan(ai).files.find((item) => item.target === ".local/share/hedge/base/codex-sandbox.sh");
       expect(file && "source" in file ? file.source : "").toBe(script);
     }
@@ -75,13 +75,13 @@ describe("codex-sandbox.sh", () => {
 
   test("its check fails while Codex cannot start a sandboxed command, and changes nothing", () => {
     const box = ubuntu();
-    expect(box.run("--check")).toEqual({ code: waitsForPerson, stdout: "", stderr: blocked });
+    expect(box.run("--check")).toEqual({ code: waitsForPerson, stdout: "", stderr: expect.stringMatching(/^bwrap: loopback: [^\n]+\n.*run: sudo sh ~\/.local\/share\/hedge\/base\/codex-sandbox\.sh$/) });
     expect(box.calls()).toEqual([]);
   });
 
   test("checks a Codex that is only on PATH, which Hedge keeps instead of installing its own", () => {
     const box = ubuntu({ codex: "PATH" });
-    expect(box.run("--check")).toMatchObject({ code: waitsForPerson, stderr: blocked });
+    expect(box.run("--check")).toMatchObject({ code: waitsForPerson, stderr: expect.stringContaining(blocked) });
     expect(box.run()).toMatchObject({ code: 0, stdout: expect.stringContaining("found no Codex to test") });
     expect(box.run("--check").code).toBe(0);
   });
@@ -89,12 +89,21 @@ describe("codex-sandbox.sh", () => {
   test.each([
     ["old", "unexpected argument '-P'"],
     ["full-limit", outOfNamespaces],
-    ["hangs", "no answer in 20 seconds"],
-  ])("fails without the root step when Codex fails for another reason: %s", (reason, error) => {
+    ["hangs", "did not answer in 20 seconds"],
+    ["silent", "Codex failed with status 3"],
+  ])("does not name the root step when Codex fails for another reason: %s", (reason, error) => {
     const box = ubuntu();
     box.flag(reason);
-    expect(box.run("--check")).toMatchObject({ code: 1, stderr: expect.stringContaining(error) });
-    if (reason === "hangs") expect(box.limit()).toBe("-k 5 20");
+    const result = box.run("--check");
+    expect(result.stderr).toContain(error);
+    expect(result.stderr).not.toContain("sudo");
+    expect(result.code).toBe(waitsForPerson);
+    if (reason === "hangs") expect(box.limit()).toBe("-s KILL 20");
+  });
+
+  test("finds a Codex on a relative PATH entry", () => {
+    const box = ubuntu({ codex: "PATH" });
+    expect(box.runWith({ PATH: `${relative(process.cwd(), box.bin)}:/usr/bin:/bin` }, "--check")).toMatchObject({ code: waitsForPerson, stderr: expect.stringContaining(blocked) });
   });
 
   test("its check passes inside Codex's own sandbox, where a second one cannot start", () => {
