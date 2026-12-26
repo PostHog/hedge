@@ -1534,7 +1534,7 @@ describe("the Git guard", () => {
   test.each([
     ['git grep "a sudo b"; gh pr list', "sudo"],
     ["git log fix/env --grep=sudo; gh pr list", "sudo"],
-    ["bin/env gh pr list", "env"],
+    ["bin/env gh pr list --search sudo", "env"],
     ["ls; HOME=/x gh pr list", "HOME"],
     ["gh pr list; exec -c gh pr list", "exec"],
     ["gh pr list; $'\\x65nv' -i gh pr list", "$'…'"],

@@ -220,10 +220,10 @@ const wrapperPart = (words: string) => words.split(commandBreak).find((part) => 
   const at = tokens.findIndex((token) => !beforeCommand.test(token));
   return at < 0 || tokens.slice(0, at).some((token) => environmentWrapper.test(token)) || !wrapperWordsAreData(tokens.slice(at));
 });
-/** The wrapper to name in the refusal: a branch name such as `fix/env` is named only when nothing else in the part is one. */
+/** The wrapper to name in the refusal. In a Git call, a branch name such as `fix/env` is named only when nothing else is one. */
 const wrapperIn = (words: string) => {
   const part = wrapperPart(words);
-  const other = part?.split(/\s+/).find((token) => environmentWrapper.test(token) && !refLike.test(token));
+  const other = part && /^\s*git\s/.test(part) ? part.split(/\s+/).find((token) => environmentWrapper.test(token) && !refLike.test(token)) : undefined;
   return (other ?? part)?.match(environmentWrapper)?.[1];
 };
 /** The shell's `exec` can clear the environment too; `gh extension exec` also spells the word. */
