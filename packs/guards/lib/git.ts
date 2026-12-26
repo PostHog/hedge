@@ -38,8 +38,8 @@ const aliasReason = (person: string) => "Hedge blocked this command: it makes or
 
 const configReason = (word: string, person: string) => "Hedge blocked this command: it runs gh while it sets or names GH_CONFIG_DIR, XDG_CONFIG_HOME or HOME, "
   + "or uses sudo, doas, env or exec, so this guard cannot tell which gh aliases run. "
-  + `The word it found is \`${word}\`. If that is only text, such as a search pattern, run gh in a call of its own. `
-  + "Run gh without them, and pass text that names these variables in a file, such as with --body-file. Reading `$HOME` is fine. "
+  + `The word it found is \`${word}\`. If that is only text in another command, such as a search pattern, run gh in a call of its own. `
+  + "If it is text in gh's own arguments, pass it in a file, such as with --body-file, or leave the word out. Reading `$HOME` is fine. "
   + `If you need it, stop and ask ${person}.`;
 
 export const githubSlug = (url: string) => url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/");
@@ -214,12 +214,18 @@ const wrapperWordsAreData = ([command = "", ...args]: string[]) => {
   while (args[at] === "-C") at += 2;
   return gitDataCommands.has(args[at] ?? "") && args.every((arg) => !runsProgram.test(arg) && (!environmentWrapper.test(arg) || refLike.test(arg)));
 };
-const wrapperIn = (words: string) => words.split(commandBreak).find((part) => {
+const wrapperPart = (words: string) => words.split(commandBreak).find((part) => {
   if (!environmentWrapper.test(part)) return false;
   const tokens = part.trim().split(/\s+/);
   const at = tokens.findIndex((token) => !beforeCommand.test(token));
   return at < 0 || tokens.slice(0, at).some((token) => environmentWrapper.test(token)) || !wrapperWordsAreData(tokens.slice(at));
-})?.match(environmentWrapper)?.[1];
+});
+/** The wrapper to name in the refusal: a branch name such as `fix/env` is named only when nothing else in the part is one. */
+const wrapperIn = (words: string) => {
+  const part = wrapperPart(words);
+  const other = part?.split(/\s+/).find((token) => environmentWrapper.test(token) && !refLike.test(token));
+  return (other ?? part)?.match(environmentWrapper)?.[1];
+};
 /** The shell's `exec` can clear the environment too; `gh extension exec` also spells the word. */
 const execWord = /(?:^|[^\w.-])exec(?![\w.-])/g;
 
