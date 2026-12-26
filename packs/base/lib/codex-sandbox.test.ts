@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { type AvailableSource, waitsForPerson } from "../../../src/pack/types.ts";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { devbox, engineSource, mac, resolveEngine } from "../../../src/testing/packs.ts";
@@ -54,11 +54,11 @@ esac`,
   write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; shift 3; exec /usr/bin/timeout -s KILL 1 "$@"; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
   const run = (...args: string[]) => runWith({}, ...args);
   const runWith = (env: Record<string, string>, ...args: string[]) => {
-    const result = Bun.spawnSync(["sh", script, ...args], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root, ...env }, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(["sh", script, ...args], { cwd: bin, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root, ...env }, stdout: "pipe", stderr: "pipe" });
     return { code: result.exitCode, stdout: result.stdout.toString().trim(), stderr: result.stderr.toString().trim() };
   };
   const calls = () => (existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8") : "").split("\n").filter(Boolean);
-  return { bin, profile, run, runWith, limit: () => readFileSync(join(state, "limit"), "utf8").trim(), calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
+  return { profile, run, runWith, limit: () => readFileSync(join(state, "limit"), "utf8").trim(), calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
 }
 
 describe("codex-sandbox.sh", () => {
@@ -103,7 +103,7 @@ describe("codex-sandbox.sh", () => {
 
   test("finds a Codex on a relative PATH entry", () => {
     const box = ubuntu({ codex: "PATH" });
-    expect(box.runWith({ PATH: `${relative(process.cwd(), box.bin)}:/usr/bin:/bin` }, "--check")).toMatchObject({ code: waitsForPerson, stderr: expect.stringContaining(blocked) });
+    expect(box.runWith({ PATH: "./:/usr/bin:/bin" }, "--check")).toMatchObject({ code: waitsForPerson, stderr: expect.stringContaining(blocked) });
   });
 
   test("its check passes inside Codex's own sandbox, where a second one cannot start", () => {
