@@ -13,6 +13,7 @@ beforeAll(async () => (engine = await engineSource()));
 const script = join(import.meta.dir, "codex-sandbox.sh");
 const packaged = "profile bwrap /usr/bin/bwrap flags=(attach_disconnected) {}\n";
 const blocked = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted";
+const outOfNamespaces = "bwrap: Creating new namespace failed: No space left on device";
 
 function write(path: string, text: string, mode = 0o644) {
   mkdirSync(dirname(path), { recursive: true });
@@ -34,7 +35,7 @@ function ubuntu({ restrict = "1", container = false, codex = "home" as "home" | 
   if (codex !== "none")
     write(
       codex === "home" ? join(home, ".local/bin/codex") : join(bin, "codex"),
-      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
+      `#!/bin/sh\n[ "$*" = "sandbox -P :read-only -- true" ] || exit 2\n[ ! -e "${state}/old" ] || { echo "error: unexpected argument '-P' found" >&2; exit 2; }\n[ ! -e "${state}/full-limit" ] || { echo "${outOfNamespaces}" >&2; exit 1; }\n[ -x "${root}/usr/bin/bwrap" ] && grep -q "profile bwrap" "${state}/loaded" 2>/dev/null && [ ! -e "${state}/broken" ] || { echo "${blocked}" >&2; exit 1; }\n`,
       0o755,
     );
   stub(
@@ -49,13 +50,15 @@ esac`,
   stub("dpkg-deb", `[ "$1" = -x ] && [ -f "$2" ] && mkdir -p "$3/usr/share/apparmor/extra-profiles" && printf '%s' '${packaged}' > "$3/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"`);
   stub("apparmor_parser", `[ "$1" = -r ] && cp "$2" "${state}/loaded"`);
   stub("install", `[ ! -e "${state}/full" ] || { rm "${state}/full"; for last; do :; done; printf 'profile bw' > "$last"; exit 1; }\nexec /usr/bin/install "$@"`);
-  stub("sudo", `[ "$1 $2 $3" = "-u someone -H" ] || exit 1\nshift 3\nHOME="${home}" exec "$@"`);
-  const run = (...args: string[]) => {
-    const result = Bun.spawnSync(["sh", script, ...args], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root }, stdout: "pipe", stderr: "pipe" });
+  stub("sudo", `[ "$1 $2 $3" = "-u someone -H" ] || exit 1\nshift 3\nPATH=/usr/bin:/bin HOME="${home}" exec "$@"`);
+  write(join(bin, "timeout"), `#!/bin/sh\n[ ! -e "${state}/hangs" ] || { echo "$1 $2 $3" > "${state}/limit"; exit 124; }\nexec /usr/bin/timeout "$@"\n`, 0o755);
+  const run = (...args: string[]) => runWith({}, ...args);
+  const runWith = (env: Record<string, string>, ...args: string[]) => {
+    const result = Bun.spawnSync(["sh", script, ...args], { env: { ...env, PATH: `${bin}:/usr/bin:/bin`, HOME: args.length ? home : root, SUDO_USER: "someone", HEDGE_SYSTEM_ROOT: root }, stdout: "pipe", stderr: "pipe" });
     return { code: result.exitCode, stdout: result.stdout.toString().trim(), stderr: result.stderr.toString().trim() };
   };
   const calls = () => (existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8") : "").split("\n").filter(Boolean);
-  return { profile, run, calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
+  return { profile, run, runWith, limit: () => readFileSync(join(state, "limit"), "utf8").trim(), calls, flag: (name: string) => write(join(state, name), ""), loaded: () => readFileSync(join(state, "loaded"), "utf8") };
 }
 
 describe("codex-sandbox.sh", () => {
@@ -63,7 +66,7 @@ describe("codex-sandbox.sh", () => {
     const plan = (ai: "claude" | "codex" | "both", machine = devbox) => resolveEngine([engine], { packs: ["base"], plan: ai }, machine);
     for (const ai of ["codex", "both"] as const) {
       const check = plan(ai).checks.find((item) => item.id === "codex-sandbox");
-      expect(check).toMatchObject({ run: ["sh", "-c", 'sh "$HOME/.local/share/hedge/base/codex-sandbox.sh" --check'], todo: expect.stringContaining("Run: sudo sh ~/.local/share/hedge/base/codex-sandbox.sh") });
+      expect(check).toMatchObject({ run: ["sh", "-c", '[ ! -e "$HOME/.local/share/hedge/base/codex-sandbox.sh" ] || sh "$HOME/.local/share/hedge/base/codex-sandbox.sh" --check'], todo: expect.stringContaining("Run: sudo sh ~/.local/share/hedge/base/codex-sandbox.sh") });
       const file = plan(ai).files.find((item) => item.target === ".local/share/hedge/base/codex-sandbox.sh");
       expect(file && "source" in file ? file.source : "").toBe(script);
     }
@@ -79,14 +82,23 @@ describe("codex-sandbox.sh", () => {
   test("checks a Codex that is only on PATH, which Hedge keeps instead of installing its own", () => {
     const box = ubuntu({ codex: "PATH" });
     expect(box.run("--check")).toMatchObject({ code: waitsForPerson, stderr: blocked });
-    expect(box.run().code).toBe(0);
+    expect(box.run()).toMatchObject({ code: 0, stdout: expect.stringContaining("found no Codex to test") });
     expect(box.run("--check").code).toBe(0);
   });
 
-  test("does not blame AppArmor when Codex fails for another reason, such as a version without -P", () => {
+  test.each([
+    ["old", "unexpected argument '-P'"],
+    ["full-limit", outOfNamespaces],
+    ["hangs", "no answer in 20 seconds"],
+  ])("fails without the root step when Codex fails for another reason: %s", (reason, error) => {
     const box = ubuntu();
-    box.flag("old");
-    expect(box.run("--check")).toMatchObject({ code: 0, stderr: expect.stringContaining("unexpected argument '-P'") });
+    box.flag(reason);
+    expect(box.run("--check")).toMatchObject({ code: 1, stderr: expect.stringContaining(error) });
+    if (reason === "hangs") expect(box.limit()).toBe("-k 5 20");
+  });
+
+  test("its check passes inside Codex's own sandbox, where a second one cannot start", () => {
+    expect(ubuntu().runWith({ CODEX_SANDBOX_NETWORK_DISABLED: "1" }, "--check").code).toBe(0);
   });
 
   test("a run that stopped while it copied the profile leaves nothing that blocks the next one", () => {
@@ -100,7 +112,7 @@ describe("codex-sandbox.sh", () => {
 
   test("installs bubblewrap, takes only bwrap's profile from apparmor-profiles, and then the check passes", () => {
     const box = ubuntu();
-    expect(box.run()).toMatchObject({ code: 0, stdout: expect.stringContaining("codex-sandbox: on.") });
+    expect(box.run()).toMatchObject({ code: 0, stdout: expect.stringContaining("and Codex starts a sandboxed command.") });
     expect(readFileSync(box.profile, "utf8")).toBe(packaged);
     expect(box.calls().filter((call) => call.startsWith("apt-get"))).toEqual(["apt-get update", "apt-get install -y bubblewrap", "apt-get -o APT::Sandbox::User=root download apparmor-profiles"]);
     expect(box.run("--check").code).toBe(0);
@@ -129,7 +141,7 @@ describe("codex-sandbox.sh", () => {
     const result = box.run();
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(blocked);
-    expect(result.stdout).not.toContain("codex-sandbox: on.");
+    expect(result.stdout).not.toContain("starts a sandboxed command");
   });
 
   test("its check passes where the fix does not apply: no Codex, no restriction, or a container", () => {

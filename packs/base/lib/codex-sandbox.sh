@@ -16,13 +16,16 @@ if [ "${1:-}" = --check ]; then
   # sudo leaves ~/.local/bin off PATH.
   codex=$(command -v codex) || codex=$HOME/.local/bin/codex
   { [ -x "$codex" ] && restricted; } || exit 0
+  # Inside Codex's sandbox the sandbox works, and a second one cannot start in it.
+  [ -z "${CODEX_SANDBOX_NETWORK_DISABLED:-}" ] || exit 0
   # Codex skips a bwrap below the current directory, except below /.
   cd /
-  out=$(timeout 20 "$codex" sandbox -P :read-only -- true 2>&1) && exit 0
-  printf '%s\n' "$out" >&2
-  # 4 tells hedge doctor that this waits for a person. An older Codex without -P or a broken config.toml is not AppArmor's doing.
-  case $out in *bwrap:*) exit 4 ;; esac
-  exit 0
+  out=$(timeout -k 5 20 "$codex" sandbox -P :read-only -- true 2>&1) && { echo "codex-sandbox: Codex starts a sandboxed command."; exit 0; }
+  printf '%s\n' "${out:-codex sandbox gave no answer in 20 seconds}" >&2
+  # 4 tells hedge doctor that this waits for a person, who runs the root step below. It helps only when bwrap lacked a
+  # permission, not with an older Codex without -P, a broken config.toml or a full namespace limit.
+  case $out in *bwrap:*"Operation not permitted"* | *bwrap:*"Permission denied"*) exit 4 ;; esac
+  exit 1
 fi
 
 restricted || { echo "codex-sandbox: nothing to do. AppArmor does not restrict user namespaces here."; exit 0; }
@@ -42,8 +45,11 @@ if [ ! -e "$profile" ]; then
   mv "$profile.dpkg-new" "$profile"
 fi
 apparmor_parser -r "$profile"
-if [ -n "${SUDO_USER:-}" ] && ! sudo -u "$SUDO_USER" -H sh "$0" --check; then
-  echo "codex-sandbox: Ubuntu's bwrap and its AppArmor profile are in place, but Codex still cannot start a sandboxed command. The line above says why." >&2
+ready="codex-sandbox: Ubuntu's bwrap and its AppArmor profile are in place"
+started=
+if [ -n "${SUDO_USER:-}" ] && ! started=$(sudo -u "$SUDO_USER" -H sh "$0" --check); then
+  echo "$ready, but Codex still cannot start a sandboxed command. The line above says why." >&2
   exit 1
 fi
-echo "codex-sandbox: on. Codex uses Ubuntu's bwrap with its AppArmor profile, unless another bwrap comes first on your PATH. Run hedge doctor to check it."
+# sudo can hide a Codex that is only on the caller's PATH, so no answer is not a success.
+if [ -n "$started" ]; then echo "$ready, and Codex starts a sandboxed command."; else echo "$ready. This run found no Codex to test. Run hedge doctor to check it."; fi
