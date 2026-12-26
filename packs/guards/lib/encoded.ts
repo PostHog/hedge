@@ -37,13 +37,13 @@ const decodesAndRuns = (program: string) => decodeCall.test(program) && runCall.
 /** Tools whose arguments are programs, queries or data in another language than shell. */
 const otherLanguage = new Set(["awk", "gawk", "mawk", "nawk", "sed", "gsed", "node", "nodejs", "bun", "deno", "perl", "ruby", "php", "lua", "Rscript", "osascript", "jq", "yq", "psql", "mysql", "mariadb", "sqlite3", "duckdb", "clickhouse", "clickhouse-client", "curl"]);
 
-/** These take shell text themselves, so a word such as `node` after them is a host, a user or a session. */
-const takesShell = new Set(["ssh", "su", "runuser", "tmux", "screen", "watch", "script", "parallel"]);
+/** These start the program that their arguments name. After any other command, a word such as `node` can be a host, a user or a file. */
+const launchers = new Set(["docker", "docker-compose", "podman", "kubectl", "xargs", "find", "npx", "bunx", "uv", "poetry", "bundle", "mise", "flox", "op", "hedge"]);
 
 /** Whether an argument that the shell reader refuses can be a shell program. */
 function mayBeShell({ name, args }: Command, program: string): boolean {
-  const before = [name, ...args.slice(0, Math.max(0, args.indexOf(program))).map((arg) => basename(arg))];
-  return before.some((word) => takesShell.has(word)) || !before.some((word) => otherLanguage.has(word));
+  if (!launchers.has(name)) return !otherLanguage.has(name);
+  return !args.slice(0, Math.max(0, args.indexOf(program))).some((arg) => otherLanguage.has(basename(arg)));
 }
 
 // These look in a refused shell program for a shell or Python where a shell would start it.

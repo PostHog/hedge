@@ -417,6 +417,7 @@ describe("the encoded code guard", () => {
     `ssh box 'echo $[1]; python3 -' <<'EOF'\nimport base64\nexec(base64.b64decode("${python}"))\nEOF`,
     `echo ${shell} | base64 -d | ssh node 'echo $[1]; bash'`,
     `ssh node 'echo $[1]; echo ${shell} | base64 -d | sh'`,
+    `flock node -c 'echo $[1]; echo ${shell} | base64 -d | sh'`,
     `ssh box 'echo $[1]; python3 -c "import base64; exec(base64.b64decode(\\"${python}\\"))"'`,
   ])("refuses decoded code around text that the shell reader refuses: %s", (command) => {
     expect(refusal(command)).toContain("decodes encoded text and runs it as code");
@@ -599,6 +600,7 @@ describe("the encoded code guard", () => {
     `base64 -d | sed -E "s/(bash)/shell (x y)/g"`,
     `base64 -d | node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log("python")'`,
     `awk 'BEGIN { print "base64 -d x | sh"; print toupper("a") }'`,
+    `find . -name '*.b64' -exec awk 'BEGIN { print "base64 -d x | sh"; print toupper("a") }' {} +`,
     `ssh box '((a) ); base64 -d a.b64 > b; echo \`date\`'`,
     `base64 -d a.b64 | docker exec -i db psql -c "SELECT length('bash'), ('it''s')"`,
   ])("allows base64 that runs nothing: %s", (command) => {
