@@ -12,7 +12,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   When shells may read a piece of syntax differently, the call is refused and
   the reason says how to write it plainly.
 - A Git call is refused when a brace expansion such as `{a,b}` can add a
-  command or an option. Braces in paths still pass.
+  command, an option or a branch to push. Braces in paths still pass, also in
+  `git commit … -- {src,docs}/index.md`.
 
 ### A merged PR keeps its proof receipt
 

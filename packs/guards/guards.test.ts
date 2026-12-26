@@ -1256,13 +1256,17 @@ describe("the Git guard", () => {
     "git push ''{origin,feature}",
     "git commit {-a,-v}",
     "git commit -{a,v}",
-  ])("refuses a brace expansion that can add a Git command or option: %s", (command) => {
+    "git commit ''-{a,v} -m x",
+    "git commit -m -- {-a,-v}",
+    "git push origin HEAD:{a,b}",
+  ])("refuses a brace expansion that can add a Git command, option or branch: %s", (command) => {
     expect(refusal(command)).toContain("brace expansion");
   });
 
   test.each([
     "git add src/{a,b}.ts",
     "git commit -m 'a {b,c}' src/{a,b}.ts",
+    "git commit -a -m x -- {src,docs}/index.md",
     "git show stash@{0}",
     "git log --format='{a,b}' -- {src,docs}",
   ])("allows a brace expansion in a path: %s", (command) => {
