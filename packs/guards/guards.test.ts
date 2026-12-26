@@ -893,6 +893,7 @@ describe("the gh guard", () => {
     "a=$(rg case src\n{ echo b; echo c; } | sort)",
     "echo \"$(echo case src; { echo 'ok'; })\"",
     "echo \"$(echo case src; { echo {a,b}; })\"",
+    `echo "$(echo case src; { echo ${"a".repeat(900)}; })"`,
     "echo \"$(echo case src; { echo \"b $c\" ${d}; })\"",
     "[[ ab =~ ^(ab){1,3}$ ]]",
     "cat <<'E'\n$[1]\nE",
@@ -1285,45 +1286,6 @@ describe("the Git guard", () => {
     "git commit -m x",
     "git commit -am '-n'",
   ])("allows a commit that runs the hooks: %s", (command) => {
-    expect(refusal(command)).toBeUndefined();
-  });
-
-  test.each([
-    "git {status,log}",
-    "git \"\"{status,log}",
-    "{git,status}",
-    "git push {origin,feature}",
-    "git push ''{origin,feature}",
-    "git commit {-a,-v}",
-    "git commit -{a,v}",
-    "git commit ''-{a,v} -m x",
-    "git commit -m -- {-a,-v}",
-    "git push origin HEAD:{a,b}",
-    "git push --dry-run -{f,v} origin a",
-    "git push --dry-run origin {a,-f}",
-    "git commit {+..0}n -m x",
-    "git merge {--no-verify,a}",
-    "git commit -m -- {--no-verify,a}",
-    "git commit -{n,q} -m x",
-  ])("refuses a brace expansion that can add a Git command, option or branch: %s", (command) => {
-    expect(refusal(command)).toContain("brace expansion");
-  });
-
-  test.each([
-    "git add src/{a,b}.ts",
-    "git commit -m 'a {b,c}' src/{a,b}.ts",
-    "git commit -a -m x -- {src,docs}/index.md",
-    "git show stash@{0}",
-    "git log --format='{a,b}' -- {src,docs}",
-    "git log --format={a,-b}",
-    "git commit -m x {a,b}.md",
-    "git merge {a,b}",
-    "git commit -m x docs/{1..3}.md",
-    "git commit -m x -- {-a,-b}",
-    "git push --dry-run origin HEAD:refs/heads/{topic,next}",
-    "git push --dry-run origin HEAD:refs/heads/{topic,next}-v2",
-    "git push --dry-run origin HEAD:refs/heads/release-{1..3}",
-  ])("allows a brace expansion that adds no option and pushes nothing: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
 

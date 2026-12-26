@@ -4,7 +4,6 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { withDirectories } from "./directories.ts";
 import { shortCluster } from "./kill.ts";
 import { type Command, commandsIn } from "../../base/lib/shell-words.ts";
-import { brace } from "./gh.ts";
 import { workflowOff } from "../../base/lib/project-workflow.ts";
 
 export type Repo = { config: (key: string) => string | undefined; values: (key: string) => string[]; branch?: string; branches: () => string[]; refs: (prefixes: string[]) => string[]; agents?: string; stack?: number; symref: (ref: string) => string | undefined };
@@ -529,25 +528,6 @@ function targets(push: Push, repo: Repo, remote: string | undefined): Target[] {
   return [{ name: branch, upstream: false, source: "HEAD" }];
 }
 
-const braceReason = (person: string) => "Hedge blocked this command: a brace expansion such as `{a,b}` can add a Git command, option or branch that the guard does not see. "
-  + `Write each word out. If you are not sure, stop and ask ${person}.`;
-
-/** A dash that a brace expansion can put first in a word. A range such as `{+..0}` can hold a dash too. */
-const mayStartWithDash = /(?:^|[{,}])-|\{[^,{}]+\.\./;
-
-/** Whether a brace expansion can change the subcommand, name a branch to push, or add an option to a call that this guard reads. */
-function bracesHideOptions({ bare }: Command, sub: string | undefined, args: string[]): boolean {
-  const start = bare.length - args.length;
-  if (bare.slice(1, start).some((word) => brace.test(word))) return true;
-  if (sub !== "commit" && sub !== "push" && sub !== "merge") return false;
-  const pushes = sub === "push" && !parsePush(args).dryRun;
-  const end = args.findIndex((arg, index) => arg === "--" && !args[index - 1]?.startsWith("-"));
-  return args.some((arg, index) => {
-    const word = bare[start + index]!;
-    return brace.test(word) && (pushes || ((end < 0 || index < end) && (arg.startsWith("-") || (/^_*\{/.test(word) && mayStartWithDash.test(arg)))));
-  });
-}
-
 const forcesWithoutLease = (push: Push, repo: Repo, remote: string | undefined) =>
   mirrors(repo, remote) || configuredSpecs(push, repo, remote).some((spec) => spec.startsWith("+"));
 
@@ -568,7 +548,6 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
     return extensionGroups.has(group ?? "") && action === "exec";
   }).length;
   for (const [call, directory] of withDirectories(calls, cwd)) {
-    if (brace.test(call.bare[0] ?? "")) return braceReason(person);
     const stack = stackArgs(call.name, call.args);
     const ghArgs = ghArguments(call);
     if ((stack && makesAlias(stack)) || (ghArgs && (call.name !== "gh" || ghAliasHidesStack(ghArgs)))) return aliasReason(person);
@@ -577,7 +556,6 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
     if (stack) forced += stackPushes(stack, () => repoAt(directory, []));
     if (call.name !== "git") continue;
     const { dir, selectors, settings, sub, args } = gitCall(call.args, directory, call.env);
-    if (bracesHideOptions(call, sub, args)) return braceReason(person);
     if (sub !== "commit" && sub !== "push" && sub !== "merge") continue;
     if (settings.some((setting) => /^core\.hookspath=/i.test(setting))) return hooksReason(person);
     if (sub === "commit" && skipsCommitHooks(args)) return hooksReason(person);

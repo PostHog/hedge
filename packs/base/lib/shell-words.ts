@@ -340,10 +340,8 @@ function readBodies(text: string, start: number, pending: Heredoc[], inSubstitut
 }
 
 type Group = "commands" | "pattern" | "array" | "case pattern" | "case commands";
-/** The words in these groups and in `[[ … ]]` are data, although `parse` lists them as commands. */
-const notCommands = new Set<Group | undefined>(["pattern", "array", "case pattern"]);
 const forLoop = (token: Token | undefined) => token !== undefined && "word" in token && token.word.raw === "for";
-const plainGroup = /^\s+\w(?:[^()'"`\\;&|]|'[^']*'|"(?:[^"`\\$]|\$(?!\())*"){0,200};/;
+const plainGroup = /^\s+\w(?:[^()'"`\\;&|]|'[^']*'|"(?:[^"`\\$]|\$(?!\())*"){0,1000};/;
 const splitOperator = /[<>&|;(](?:\\\n)+[<>&|;()#!-]/y;
 const count = (text: string, char: string) => text.split(char).length - 1;
 
@@ -384,7 +382,6 @@ function tokenize(text: string, start = 0, level = 0, substitution = false): { t
   const endWord = () => {
     if (!word) return;
     const { raw, bare } = word;
-    if (inTest || notCommands.has(groups.at(-1))) word.bare = "_";
     tokens.push({ word });
     word = undefined;
     if (/^\w*\[/.test(bare) && bare !== "[[" && count(bare, "[") > count(bare, "]") && (groups.at(-1) === "array" || (bare !== "[" && place !== "argument"))) unsure("an array index with a space or an operator in it", "Quote the index.");
