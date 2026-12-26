@@ -409,6 +409,13 @@ describe("the encoded code guard", () => {
   const pythonZlib = deflateSync("print(1)").toString("base64");
 
   test.each([
+    `ssh box '((a) ); echo ${shell} | base64 -d | bash'`,
+    `echo ${shell} | base64 -d | ssh box '((a) ); bash'`,
+  ])("refuses decoded code around text that the shell reader refuses: %s", (command) => {
+    expect(refusal(command)).toContain("decodes encoded text and runs it as code");
+  });
+
+  test.each([
     `python -c "import base64; exec(base64.b64decode('${python}'))"`,
     `python3 -c 'import base64;exec(base64.b64decode("${python}").decode())'`,
     `python manage.py shell -c "import base64; exec(base64.b64decode('${python}'))"`,
@@ -526,7 +533,6 @@ describe("the encoded code guard", () => {
     `echo ${python} | base64 -d`,
     `echo ${Buffer.from('{"a":1}').toString("base64")} | base64 -d | jq .`,
     `echo ${shell} | base64 -d | sh -c 'cat > out.txt'`,
-    `echo ${shell} | base64 -d | bash <<< 'echo safe'`,
     `echo ${python} | base64 -d | python3 -c "import sys; print(len(sys.stdin.read()))" -`,
     `echo ${python} | base64 -d | python3 count.py -`,
     `base64 -w0 script.py`,
@@ -784,7 +790,88 @@ describe("the gh guard", () => {
   });
 
   test.each([
+    "cat <<E\\\nF\na\nEF",
+    "cat <<\"a\\$b\"\na\na$b",
+    "cat <<'E'\r\na\nE\r",
+    "cat <<'E'\u00a0\na\nE\u00a0",
+    "cat <<'E'\f\na\nE\f",
+    "cat <<$(echo)\na",
+    "cat <<E(\na\nE(",
+    "cat <<E\n\\\nE\nE",
+    "cat <\\\n<E\na\nE",
+    "echo >\\\n& a",
+    "echo $\\\n(echo a)",
+    "echo \"$\\\n(echo a)\"",
+    "echo $(cat <<E)\na\nE",
+    "echo $(cat <<E\na\nE)\nE\n)",
+    "cat <<< a <<< b",
+    "cat <<A <<B\na\nA\nb\nB",
+    "echo a | sh <<< b",
+    "echo a | cat <<E\nb\nE",
+    "echo a | ; b",
+    "cat <<<; a",
+    "2<<E cat\na\nE",
+    "2&>a echo",
+    "{a}>b echo",
+    "echo a >&-b",
+    "echo a >! b",
+    "echo a &! b",
+    "echo a\u00a0#b",
+    "((echo a) )",
+    "echo $((echo a); echo b)",
+    "echo $(( 1 + ')' ))",
+    "echo $[1]",
+    "echo \"$[1]\"",
+    "echo ${ echo a; }",
+    "echo ${a:-<(echo b)}",
+    "echo ${a:-{}}",
+    "echo \"`echo \\\"a\\\"`\"",
+    "echo $$'\\'a'",
+    "a[ 1]=b",
+    "a=([ 1]=b)",
+    "a=(b)c",
+    "a=(b;c)",
+    "[[ a =~ (#) ]]",
+    "[[ a =~ (b #) ]]",
+    "echo *(e:'a':)",
+    "echo *(a #)",
+    "echo a(#b)",
+    "echo $(time -p case a in a) echo b;; esac)",
+    "echo $(case a in b|esac) echo b;; esac)",
+    "echo $( (case a in a) echo b) )",
+  ])("refuses syntax that it cannot read with certainty: %j", (command) => {
+    expect(refusal(command)).toContain("could not check it");
+  });
+
+  test.each([
+    "for((i=0;i<2;i++)); do echo $i; done",
+    "if((a > 1)); then echo b; fi; if(true); then echo c; fi",
+    "echo $(( (a + b[1]) * $(date +%s) / 2 )) \"$((${#a} - 1))\"",
+    "[[ $a =~ ^((b|c)\\ d)+$ ]] && echo e # f",
+    "a=(\n  b # c\n  'd e'\n); a+=(f); declare -A g=([h]=i)",
+    "f() { ( # a\n echo b ); }; f () (echo c)",
+    "echo a |\n  # b\n  grep c",
+    "echo a \\\n  --b \\\n  && echo c &&\\\n  echo d",
+    "cat <<A; cat <<-'B' > c\n$(echo a)\nA\n\tb\n\tB",
+    "echo \"$(cat <<'E'\nit's (a) # b\nE\n)\" 2>&1 >| c",
+    "echo \"$(case $a in b|c) echo d;; (*) case e in e) echo f;; esac;; esac)\"",
+    "echo \\>a '>'b \"<\"c 2>/dev/null >&2 &> d",
+    "diff <((cd a && ls)) <(ls b)",
+    "cat <<< \"$a\" | sort",
+  ])("reads common shell syntax: %j", (command) => {
+    expect(refusal(command)).toBeUndefined();
+  });
+
+  test("reads deeply nested arithmetic and a very long word in linear time", () => {
+    const started = performance.now();
+    expect(refusal(`echo ${"$((1+".repeat(30)}1${"))".repeat(30)}`)).toBeUndefined();
+    expect(refusal(`echo ${"a".repeat(300_000)}`)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  test.each([
     ["echo 'gh auth token' | sh", "the GitHub token"],
+    ["echo 'gh auth token' |\nsh", "the GitHub token"],
     ["echo -n gh auth token | bash", "the GitHub token"],
     ["cat <<EOF | sh\ngh auth token\nEOF", "the GitHub token"],
     ["cat <<< 'gh auth token' | tee /tmp/x | bash -s", "the GitHub token"],
@@ -802,7 +889,6 @@ describe("the gh guard", () => {
     "echo 'gh auth token' | grep token",
     "echo 'gh pr list' | sh",
     "printf 'gh auth %%' token | sh",
-    "echo 'gh auth token' | sh <<EOF\ngh pr list\nEOF",
     "echo 'gh auth token' | sh -c 'gh pr list'",
     "echo 'gh auth token' | cat notes.md | sh",
   ])("allows piped text that runs no refused command: %s", (command) => {
@@ -1152,6 +1238,27 @@ describe("the Git guard", () => {
     "git commit -m x",
     "git commit -am '-n'",
   ])("allows a commit that runs the hooks: %s", (command) => {
+    expect(refusal(command)).toBeUndefined();
+  });
+
+  test.each([
+    "git {status,log}",
+    "git \"\"{status,log}",
+    "{git,status}",
+    "git push {origin,feature}",
+    "git push ''{origin,feature}",
+    "git commit {-a,-v}",
+    "git commit -{a,v}",
+  ])("refuses a brace expansion that can add a Git command or option: %s", (command) => {
+    expect(refusal(command)).toContain("brace expansion");
+  });
+
+  test.each([
+    "git add src/{a,b}.ts",
+    "git commit -m 'a {b,c}' src/{a,b}.ts",
+    "git show stash@{0}",
+    "git log --format='{a,b}' -- {src,docs}",
+  ])("allows a brace expansion in a path: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
 

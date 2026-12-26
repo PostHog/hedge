@@ -34,6 +34,9 @@ const encodedCodeReason = (person: string) => "Hedge blocked this command: it de
   + `If you are not sure, stop and ask ${person}.`;
 
 const decodesAndRuns = (program: string) => decodeCall.test(program) && runCall.test(program);
+/** For text the shell reader refuses: whether it names both a decoder and something that runs code. */
+const mayDecodeAndRun = (program: string) => (decodeCall.test(program) || /\b(?:g?base64|base32|basenc|xxd|openssl)\b/.test(program))
+  && (runCall.test(program) || /\b(?:ba|z|da|k|fi)?sh\b|\b(?:python|pypy|eval|source)/.test(program));
 const runsItsStdin = (program: string) => /\bstdin\b/.test(program) && runCall.test(program);
 
 const djangoCommand = /(?:^|\/)(?:manage\.py|django-admin)$/;
@@ -161,7 +164,7 @@ function wrappedReaders(command: Command): Command[][] {
     try {
       return parse(program).flatMap((pipeline) => stdinReader(pipeline) ?? []);
     } catch {
-      return [];
+      return [command];
     }
   });
 }
@@ -198,7 +201,7 @@ function opaqueRuns(pipeline: Command[], index: number, depth: number): boolean 
     try {
       return runsEncodedCode(program, depth + 1);
     } catch {
-      return false;
+      return mayDecodeAndRun(program);
     }
   });
 }

@@ -54,6 +54,7 @@ export const ansiEscapeReason = "Hedge blocked this command: a `$'…'` quote in
 export const localeQuoteReason = "Hedge blocked this command: it uses `$\"…\"` quoting, which Bash translates by the locale, so the guards cannot tell which words run. Use plain double quotes.";
 class ShellRefusal extends Error {}
 const refuse = (reason: string): never => { throw new ShellRefusal(reason); };
+const unsure = (what: string, instead: string) => refuse(`Hedge blocked this command: the guards could not check it, because it has ${what}. They cannot read that with certainty, so they cannot tell which commands run. ${instead}`);
 
 export function shellRefusal(program: string): string | undefined {
   if (program.includes("\0")) return nulWordReason;
@@ -107,71 +108,28 @@ function afterHeavy(texts: string[], index: number): number {
 }
 
 const unclosed = (what: string) => new Error(`it has ${what} that does not close`);
-const wordBreak = /[\s;&|()]/;
+const reservedWords = new Set(["then", "do", "else", "elif", "if", "while", "until", "{", "!", "time"]);
 
-function arithmeticEnd(text: string, open: number): number {
+/** Where `((` closes. Shells read it as commands when it is not arithmetic, so only plain arithmetic passes. */
+function arithmetic(text: string, open: number, level: number, inFor = false): { end: number; programs: string[] } {
+  const programs: string[] = [];
   let depth = 0;
-  for (let index = open; index < text.length; index++) {
-    if (text[index] === "(") depth++;
-    else if (text[index] === ")" && --depth === 0) return index;
-  }
-  throw unclosed("a (( arithmetic");
-}
-
-const reservedWords = ["then", "do", "else", "elif", "if", "while", "until", "{", "!", "time"];
-
-function parenEnd(text: string, open: number, level = 0): number {
-  checkExpansionDepth(level);
-  if (text[open + 1] === "(") return arithmeticEnd(text, open);
-  let depth = 0;
-  let cases = 0;
-  let atWordStart = true;
-  let atCommandStart = true;
-  const pending: Heredoc[] = [];
-  for (let index = open; index < text.length; index++) {
-    const char = text[index];
-    const startsWord = (word: string) => atWordStart && text.startsWith(word, index) && wordBreak.test(text[index + word.length] ?? " ");
-    const keyword = atCommandStart ? reservedWords.find(startsWord) : undefined;
-    if (keyword) {
-      index += keyword.length - 1;
-      atWordStart = false;
-      continue;
-    }
-    if (char === "\\") index++;
-    else if (char === "'") index = quoteEnd(text, index + 1, "'");
-    else if (char === '"') index = doubleQuoted(text, index + 1, true, level + 1).end;
-    else if (char === "`") index = quoteEnd(text, index + 1, "`");
-    else if (pairedDollar(text, index) >= 0) index = pairedDollar(text, index);
-    else if (char === "$" && text[quoteAfterDollar(text, index)] === "'") index = ansiQuoteEnd(text, quoteAfterDollar(text, index) + 1);
-    else if (char === "$" && text[index + 1] === "{") index = braceEnd(text, index + 2, false, level + 1).end;
-    else if (char === "#" && atWordStart) {
-      const newline = text.indexOf("\n", index);
-      index = (newline < 0 ? text.length : newline) - 1;
-    } else if (text.startsWith("<<<", index)) index += 2;
-    else if (text.startsWith("<<", index)) {
-      const stripTabs = text[index + 2] === "-";
-      const { delimiter, literal, end } = readDelimiter(text, index + (stripTabs ? 3 : 2));
-      pending.push({ delimiter, literal, stripTabs, body: "", substitutions: [] });
-      index = end - 1;
-    } else if (char === "\n" && pending.length > 0) index = readBodies(text, index + 1, pending, true, level + 1) - 1;
-    else if (char === "(" && text[index + 1] === "(" && depth > 0) index = arithmeticEnd(text, index);
-    else if (atCommandStart && startsWord("case")) {
-      cases++;
-      index += 3;
-    } else if (atCommandStart && startsWord("esac")) {
-      cases = Math.max(0, cases - 1);
-      index += 3;
+  let brackets = 0;
+  for (let index = open + 2; index < text.length; index++) {
+    const char = text[index]!;
+    const found = expansion(text, index, false, level + 1);
+    if (found) {
+      programs.push(...found.programs);
+      index = found.end;
     } else if (char === "(") depth++;
-    else if (char === ")" && depth === 1 && cases > 0) {
-      atWordStart = true;
-      atCommandStart = true;
-      continue;
-    } else if (char === ")" && --depth === 0) return index;
-    atWordStart = wordBreak.test(char);
-    if (/[;&|(\n]/.test(char)) atCommandStart = true;
-    else if (!/\s/.test(char)) atCommandStart = false;
+    else if (char === ")" && depth-- === 0) {
+      if (text[index + 1] === ")" && brackets === 0) return { end: index + 1, programs };
+      break;
+    } else if (char === "[") brackets++;
+    else if (char === "]") brackets--;
+    else if (!(char === ";" && inFor) && !/[\w\s$+\-*/%<>=!&|^~?:,.#)]/.test(char)) break;
   }
-  throw unclosed("a $( or ( group");
+  return unsure("a `((` that is not plain arithmetic", "Leave quotes out of the arithmetic, and put a space between the two brackets of a group, as in `$( (…) )`.");
 }
 
 function quoteEnd(text: string, start: number, quote: string): number {
@@ -221,7 +179,9 @@ function ansiDecoded(body: string): string {
 function pairedDollar(text: string, index: number): number {
   let at = index + 1;
   while (text.startsWith("\\\n", at)) at += 2;
-  return text[index] === "$" && text[at] === "$" ? at : -1;
+  if (text[index] !== "$" || text[at] !== "$") return -1;
+  if (/^(?:\\\n)*'[^']*\\'/.test(text.slice(at + 1))) unsure("a `$$` with a quote that ends in a backslash right after it", "Put the process id in a variable first.");
+  return at;
 }
 
 function quoteAfterDollar(text: string, index: number): number {
@@ -261,6 +221,8 @@ function braceEnd(text: string, start: number, inDoubleQuotes: boolean, level = 
     else if (!inDoubleQuotes && quoteAfterDollar(text, index) >= 0) index = dollarQuoteEnd(text, index).end;
     else if (text[index] === "'" && inDoubleQuotes) throw new Error("a single quote inside ${…} inside double quotes, which shells read differently");
     else if (text[index] === "'") index = quoteEnd(text, index + 1, "'");
+    else if (!inDoubleQuotes && /[<>]/.test(text[index]) && text[index + 1] === "(") unsure("a process substitution inside `${…}`", "Move it out of the braces.");
+    else if (text[index] === "{") unsure("a `{` inside `${…}`", "Put the text in a variable first.");
     else {
       const found = expansion(text, index, inDoubleQuotes, level + 1);
       if (found) {
@@ -279,21 +241,23 @@ const startsParameter = (text: string, index: number) => {
   while (text.startsWith("\\\n", at)) at += 2;
   return text[index] === "$" && parameterStart.test(text[at] ?? "");
 };
-const programsInside = (inner: string, level = 0) => doubleQuoted(inner, 0, false, level).substitutions;
+const splitExpansion = /^\\\n[\\({[]/;
 
 function expansion(text: string, index: number, inDoubleQuotes: boolean, level = 0): { end: number; programs: string[] } | undefined {
   if (text[index] === "`") {
     const end = quoteEnd(text, index + 1, "`");
-    return { end, programs: [backtickProgram(text.slice(index + 1, end))] };
+    const inner = text.slice(index + 1, end);
+    if (inDoubleQuotes && inner.includes('\\"')) unsure('a `\\"` inside backticks inside double quotes', "Use `$(…)` instead of backticks.");
+    return { end, programs: [backtickProgram(inner)] };
   }
   if (text[index] !== "$") return undefined;
   checkExpansionDepth(level);
-  if (text.startsWith("$((", index)) {
-    const end = parenEnd(text, index + 1, level + 1);
-    return { end, programs: programsInside(text.slice(index + 3, end - 1), level + 1) };
-  }
+  if (splitExpansion.test(text.slice(index + 1, index + 4))) unsure("a line continuation right after a `$`", "Join the two lines.");
+  if (text[index + 1] === "[") unsure("the old `$[…]` arithmetic", "Use `$((…))`, or put the text in single quotes.");
+  if (/^\{[\s|]/.test(text.slice(index + 1, index + 3))) unsure("a `${` followed by a space or a `|`", "Use `$(…)`.");
+  if (text.startsWith("$((", index)) return arithmetic(text, index + 1, level + 1);
   if (text[index + 1] === "(") {
-    const end = parenEnd(text, index + 1, level + 1);
+    const end = substitutionEnd(text, index + 1, level + 1);
     return { end, programs: [text.slice(index + 2, end)] };
   }
   if (text[index + 1] === "{") return braceEnd(text, index + 2, inDoubleQuotes, level + 1);
@@ -326,32 +290,14 @@ function doubleQuoted(text: string, start: number, stopAtQuote: boolean, level =
   return { value, substitutions, expands, end: index };
 }
 
+const plainDelimiter = /[ \t]*(?:([\w.,:=@%+/-]+)|\\(\w+)|'([^'\r\n]*)'|\$'([^'\\\r\n]*)'|"([^"\\$`\r\n]*)")(?=[ \t\n;&|)<>]|$)/y;
+
 function readDelimiter(text: string, start: number) {
-  let index = start;
-  while (text[index] === " " || text[index] === "\t") index++;
-  let delimiter = "";
-  let literal = false;
-  for (; index < text.length && !/[\s;&|()<>]/.test(text[index]); index++) {
-    const char = text[index];
-    if (pairedDollar(text, index) >= 0) {
-      delimiter += "$$";
-      index = pairedDollar(text, index);
-    } else if (quoteAfterDollar(text, index) >= 0) {
-      const quoted = dollarQuoteEnd(text, index);
-      delimiter += quoted.body;
-      literal = true;
-      index = quoted.end;
-    } else if (char === "'" || char === '"') {
-      const end = quoteEnd(text, index + 1, char);
-      delimiter += text.slice(index + 1, end);
-      literal = true;
-      index = end;
-    } else if (char === "\\") {
-      delimiter += text[++index] ?? "";
-      literal = true;
-    } else delimiter += char;
-  }
-  return { delimiter, literal, end: index };
+  plainDelimiter.lastIndex = start;
+  if (!plainDelimiter.test(text) && text.startsWith("$'", start)) ansiDecoded(text.slice(start + 2, ansiQuoteEnd(text, start + 2)));
+  plainDelimiter.lastIndex = start;
+  const [match, bare, escaped, single, dollar, double] = plainDelimiter.exec(text) ?? unsure("a heredoc end word that is not one plain or fully quoted word", "Use a word such as `'EOF'`, with nothing else attached to it.");
+  return { delimiter: bare ?? escaped ?? single ?? dollar ?? double ?? "", literal: bare === undefined, end: start + match.length };
 }
 
 function continues(line: string): boolean {
@@ -360,7 +306,7 @@ function continues(line: string): boolean {
   return backslashes % 2 === 1;
 }
 
-function readBodies(text: string, start: number, pending: Heredoc[], mustClose = false, level = 0): number {
+function readBodies(text: string, start: number, pending: Heredoc[], inSubstitution = false, level = 0): number {
   let index = start;
   for (const heredoc of pending) {
     let closed = false;
@@ -375,10 +321,13 @@ function readBodies(text: string, start: number, pending: Heredoc[], mustClose =
         index = lineEnd + 1;
       } while (!heredoc.literal && continues(part) && index < text.length);
       const line = parts.join("");
-      closed = (heredoc.stripTabs ? line.replace(/^\t+/, "") : line) === heredoc.delimiter;
+      const ends = (each: string) => (heredoc.stripTabs ? each.replace(/^\t+/, "") : each) === heredoc.delimiter;
+      closed = ends(line);
+      if (parts.length > 1 && (closed || parts.some(ends))) unsure("a line continuation at the end word of a heredoc", "Put the end word on a line of its own.");
+      if (inSubstitution && !closed && line.trimStart().startsWith(heredoc.delimiter) && line.includes(")", heredoc.delimiter.length)) unsure("a heredoc line inside a substitution that starts with its end word and holds a `)`", "Put the end word on a line of its own, or pick another one.");
       if (!closed) heredoc.body += `${line}\n`;
     }
-    if (mustClose && !closed) throw unclosed(`a heredoc that ${heredoc.delimiter} should end inside a substitution`);
+    if (inSubstitution && !closed) throw unclosed(`a heredoc that ${heredoc.delimiter} should end inside a substitution`);
     if (!heredoc.literal) {
       const quoted = doubleQuoted(heredoc.body, 0, false, level);
       heredoc.substitutions = quoted.substitutions;
@@ -389,11 +338,23 @@ function readBodies(text: string, start: number, pending: Heredoc[], mustClose =
   return index;
 }
 
-function tokenize(text: string): Token[] {
+type Group = "commands" | "pattern" | "array" | "case pattern" | "case commands";
+const forLoop = (token: Token | undefined) => token !== undefined && "word" in token && token.word.raw === "for";
+const splitOperator = /[<>&|;(](?:\\\n)+[<>&|;()#!-]/y;
+const count = (text: string, char: string) => text.split(char).length - 1;
+
+const substitutionEnd = (text: string, open: number, level: number) => tokenize(text, open + 1, level, true).end;
+
+/** Splits a program into words and operators. For a substitution it starts after the `(` and stops at the `)` that closes it. */
+function tokenize(text: string, start = 0, level = 0, substitution = false): { tokens: Token[]; end: number } {
+  checkExpansionDepth(level);
   const tokens: Token[] = [];
   const pending: Heredoc[] = [];
+  const groups: Group[] = [];
   let word: Word | undefined;
   let commentAt: number | undefined;
+  let place: "command" | "assignment" | "declaration" | "argument" = "command";
+  let inTest = false;
   const append = (value: string, raw: string, substitutions: string[] = [], bare = "_", processes: string[] = [], expands = false) => {
     word ??= { text: "", raw: "", bare: "", substitutions: [], processes: [], expands: false };
     word.expands ||= expands;
@@ -403,14 +364,48 @@ function tokenize(text: string): Token[] {
     word.substitutions.push(...substitutions);
     word.processes.push(...processes);
   };
-  const endWord = () => {
-    if (word) tokens.push({ word });
-    word = undefined;
+  const caseWord = (raw: string) => {
+    const group = groups.at(-1);
+    const inCase = group === "case pattern" || group === "case commands";
+    const after = tokens.at(-2);
+    if (raw === "case" && place === "argument" && !inCase && !/\si(?:\\\n)*n|\{/.test(text.slice(index))) return;
+    const known = place === "command" && !(after && "operator" in after && after.operator === "|" && inCase);
+    if (raw === "case" && known && group !== "case pattern" && /[\s\\]/.test(text[index] ?? "")) groups.push("case pattern");
+    else if (raw === "esac" && known && inCase) groups.pop();
+    else if (raw === "case" || inCase || place === "command") unsure(`the word \`${raw}\` inside a substitution where the guards cannot place it`, "Quote the word, or move the `case` out of the substitution.");
   };
-  let index = 0;
+  const endWord = () => {
+    if (!word) return;
+    const { raw, bare } = word;
+    tokens.push({ word });
+    word = undefined;
+    if (/^\w*\[/.test(bare) && bare !== "[[" && count(bare, "[") > count(bare, "]") && (groups.at(-1) === "array" || (bare !== "[" && place !== "argument"))) unsure("an array index with a space or an operator in it", "Quote the index.");
+    if (raw === "[[" && place === "command") inTest = true;
+    else if (raw === "]]" && groups.at(-1) !== "pattern") inTest = false;
+    if (substitution && (raw === "case" || raw === "esac")) caseWord(raw);
+    if (place === "command" && reservedWords.has(raw)) return;
+    if (place !== "argument" && place !== "declaration") place = declarations.has(raw) ? "declaration" : assignment.test(raw) ? "assignment" : "argument";
+  };
+  const endDescriptor = () => {
+    const bare = word?.bare ?? "";
+    if (/^\{\w+\}$/.test(bare) || (/^\d+$/.test(bare) && place !== "argument")) unsure("a number or a `{name}` in front of a redirect", "Put the redirect after the command, with a plain descriptor number.");
+    endWord();
+  };
+  const openGroup = (attached: string | undefined): Group => {
+    if (attached !== undefined && place !== "argument" && /^\w+\+?=$/.test(attached)) return "array";
+    if (text[index + 1] === ")") return "commands";
+    return attached === undefined && place === "command" ? "commands" : "pattern";
+  };
+  let index = start;
   while (index < text.length) {
     const char = text[index];
     const next = text[index + 1];
+    const group = groups.at(-1);
+    if (char === "(" && place === "command" && word?.raw !== "!" && (reservedWords.has(word?.raw ?? "") || word?.raw === "for")) endWord();
+    splitOperator.lastIndex = index;
+    if (splitOperator.test(text)) unsure("a line continuation inside an operator", "Join the two lines.");
+    if (group === "array" && /[;&|<>]/.test(char) && !(/[<>]/.test(char) && next === "(")) unsure("an operator inside an array", "Quote it.");
+    if (group === "pattern" && !inTest && /[\s'"\\$`;&<>]/.test(char)) unsure("a `(` in an argument that holds more than a plain pattern", "Quote the text, or put a space before a `(` that starts a group of commands.");
     if (char === " " || char === "\t") {
       endWord();
       index++;
@@ -418,6 +413,7 @@ function tokenize(text: string): Token[] {
       if (next !== "\n") append(next ?? "", text.slice(index, index + 2));
       index += 2;
     } else if (char === "#" && !word) {
+      if (inTest || group === "pattern" || (place === "argument" && text[index - 1] === ")")) unsure("a `#` inside `[[ … ]]` or a pattern", "Quote the `#`, or move the comment to its own line.");
       commentAt = index;
       while (index < text.length && text[index] !== "\n") index++;
     } else if (char === "'") {
@@ -432,20 +428,20 @@ function tokenize(text: string): Token[] {
       append(quoted.body, text.slice(index, quoted.end + 1));
       index = quoted.end + 1;
     } else if (char === '"') {
-      const quoted = doubleQuoted(text, index + 1, true);
+      const quoted = doubleQuoted(text, index + 1, true, level);
       append(quoted.value, text.slice(index, quoted.end + 1), quoted.substitutions, "_", [], quoted.expands);
       index = quoted.end + 1;
     } else if ((char === "<" || char === ">") && next === "(") {
-      const end = parenEnd(text, index + 1);
+      const end = substitutionEnd(text, index + 1, level + 1);
       const program = text.slice(index + 2, end);
       append(text.slice(index, end + 1), text.slice(index, end + 1), [program], "_", [program]);
       index = end + 1;
     } else if (text.startsWith("<<<", index)) {
-      endWord();
+      endDescriptor();
       tokens.push({ herestring: true });
       index += 3;
     } else if (text.startsWith("<<", index)) {
-      endWord();
+      endDescriptor();
       const stripTabs = text[index + 2] === "-";
       const { delimiter, literal, end } = readDelimiter(text, index + (stripTabs ? 3 : 2));
       const heredoc: Heredoc = { delimiter, literal, stripTabs, body: "", substitutions: [] };
@@ -456,31 +452,49 @@ function tokenize(text: string): Token[] {
       endWord();
       tokens.push({ operator: "\n", at: commentAt ?? index });
       commentAt = undefined;
-      index = readBodies(text, index + 1, pending);
-    } else if ((char === "&" && (next === ">" || /[<>]$/.test(word?.raw ?? ""))) || (char === "|" && /\d*>$/.test(word?.raw ?? ""))) {
-      if (char === "&" && next === ">" && !/[<>]$/.test(word?.raw ?? "")) endWord();
-      append(char, char);
+      if (group !== "array") place = "command";
+      index = readBodies(text, index + 1, pending, substitution, level);
+    } else if ((char === "&" && (next === ">" || /[<>]$/.test(word?.bare ?? ""))) || (char === "|" && />$/.test(word?.bare ?? ""))) {
+      if (char === "&" && next === ">" && !/[<>]$/.test(word?.bare ?? "")) endDescriptor();
+      append(char, char, [], char);
       index++;
-    } else if (char === "(" && next === "(" && !word) {
-      const end = arithmeticEnd(text, index);
-      append(text.slice(index, end + 1), text.slice(index, end + 1), programsInside(text.slice(index + 2, end - 1)));
+    } else if (char === "(" && next === "(" && !word && !inTest && (place === "command" || forLoop(tokens.at(-1)))) {
+      const { end, programs } = arithmetic(text, index, level, forLoop(tokens.at(-1)));
+      append(text.slice(index, end + 1), text.slice(index, end + 1), programs);
+      endWord();
       index = end + 1;
     } else if (/[;&|()]/.test(char)) {
+      const opened = char === "(" ? openGroup(word?.raw) : undefined;
       endWord();
+      const top = groups.at(-1);
+      if (char === ")" && substitution && !top) {
+        if (pending.length > 0) unsure("a heredoc that starts and has no body inside a substitution", "Close the heredoc before the `)`.");
+        return { tokens, end: index };
+      }
+      if (text.startsWith("&!", index)) unsure("a `&!`", "Use `&`.");
       const operator = operators.find((candidate) => text.startsWith(candidate, index))!;
+      if (opened && top !== "case pattern") groups.push(opened);
+      else if (char === ")" && top === "case commands") unsure("a `)` inside a `case` that the guards cannot place", "Move the `case` out of the substitution.");
+      else if (char === ")" && top === "case pattern") groups[groups.length - 1] = "case commands";
+      else if (char === ")" && groups.pop() === "array" && !/[\s;&|<>)]/.test(next ?? " ")) unsure("text right after the `)` of an array", "Put a space or a `;` after the `)`.");
+      else if (operator === ";;" && top === "case commands") groups[groups.length - 1] = "case pattern";
+      place = [top, groups.at(-1)].some((each) => each === "pattern" || each === "array") ? "argument" : "command";
       tokens.push({ operator, at: index });
       index += operator.length;
     } else {
-      if ((char === "<" || char === ">") && word && !/^\d+$|[<>&]$/.test(word.raw)) endWord();
-      const found = expansion(text, index, false);
+      if (char === "\u00a0") unsure("a no-break space outside quotes", "Use a plain space, or quote the text.");
+      if ((char === "<" || char === ">") && word && !/^\d+$|[<>&]$/.test(word.bare)) endDescriptor();
+      if ((char === "!" && />[&|]?$/.test(word?.bare ?? "")) || (word && word.bare.length < 9 && /^\d*[<>]&-$/.test(word.bare))) unsure("text attached to a redirect", "Put a space around it.");
+      const found = expansion(text, index, false, level);
       const end = found?.end ?? index;
       append(text.slice(index, end + 1), text.slice(index, end + 1), found?.programs, found ? "_" : char, [], found !== undefined || startsParameter(text, index));
       index = end + 1;
     }
   }
+  if (substitution) throw unclosed("a $( or ( group");
   endWord();
   readBodies(text, text.length, pending);
-  return tokens;
+  return { tokens, end: index };
 }
 
 function withoutRedirects(words: Word[]) {
@@ -602,6 +616,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
       else break;
     }
     const name = texts[index] === undefined ? "" : basename(texts[index]);
+    if (stdin && pipeline.length > 0 && (shells.has(name) || ["", "cat", "tee"].includes(name))) unsure("a heredoc or here-string on a command that also reads a pipe", "Give the command one input.");
     const args = texts.slice(index + 1);
     const inLoop = context.inLoop || loopDepth > 0;
     if (name === "for" || name === "select") loopDepth++;
@@ -628,10 +643,15 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
   };
 
   let opened = false;
-  for (const token of tokenize(program)) {
+  let piped = false;
+  for (const token of tokenize(program).tokens) {
+    if (piped && "operator" in token && token.operator === "\n") continue;
+    if ((piped || hereString) && "operator" in token && (hereString || token.operator !== "(")) unsure("a `|` or `<<<` with nothing after it", "Write what it takes.");
+    piped = "operator" in token && /^\|&?$/.test(token.operator);
     if (!("operator" in token)) closedGroup = false;
     const definition = opened && "operator" in token && token.operator === ")";
     opened = "operator" in token && token.operator === "(";
+    if (stdin && ("herestring" in token || "heredoc" in token)) unsure("two heredocs or here-strings for one command", "Keep one.");
     if ("word" in token && hereString) {
       stdin = { body: token.word.text, substitutions: token.word.substitutions, expands: expandsHere(token.word.expands, token.word.raw) };
       hereString = false;
@@ -704,7 +724,7 @@ export function output(pipeline: Command[], index: number): string | undefined {
   const text = args.findIndex((arg) => !/^-[neE]+$/.test(arg));
   if (name === "echo") return unescaped(args.slice(text < 0 ? args.length : text).join(" "));
   if (name === "printf") return printed(args[0] === "--" ? args.slice(1) : args);
-  const passes = name === "tee" || (name === "cat" && args.every((arg) => arg === "-" || /^-[A-Za-z]+$/.test(arg)));
+  const passes = name === "" || name === "tee" || (name === "cat" && args.every((arg) => arg === "-" || /^-[A-Za-z]+$/.test(arg)));
   return passes ? command.stdin?.body ?? output(pipeline, index - 1) : undefined;
 }
 

@@ -258,7 +258,7 @@ function ownerRisk(owner: string, allowed: ReadonlySet<string>, person: string):
   return allowed.has(owner.toLowerCase()) ? undefined : ownerReason(owner, person);
 }
 
-const brace = /\{[^{}]*(?:,|\.\.)[^{}]*\}/;
+export const brace = /\{[^{}]*(?:,|\.\.)[^{}]*\}/;
 const pattern = new RegExp(`[*?[]|${brace.source}`);
 const singleCommands = new Set(["api", "browse", "status"]);
 export const ghGroups = new Set(["agent-task", "alias", "api", "at", "attestation", "auth", "browse", "cache", "co", "codespace", "config", "cs", "extension", "ext", "gist", "gpg-key", "issue", "label", "org", "pr", "project", "release", "repo", "rs", "ruleset", "run", "search", "secret", "skill", "ssh-key", "status", "variable", "workflow"]);
