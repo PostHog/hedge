@@ -153,16 +153,11 @@ async function localEnvironment(client: T3HttpClient): Promise<string | undefine
 }
 
 function asShellThreads(linked: LinkedThread[]): ShellThread[] {
-  const byId = new Map(linked.map((thread) => [thread.threadId, thread]));
-  const rootOfLinked = (thread: LinkedThread): string => {
-    const parent = thread.parentThreadId ? byId.get(thread.parentThreadId) : undefined;
-    return parent ? rootOfLinked(parent) : thread.parentThreadId ?? thread.threadId;
-  };
   return linked.map((thread) => ({
     id: thread.threadId, title: thread.title, projectId: thread.projectId, status: thread.status,
     ...(thread.settled ? { settledAt: thread.updatedAt || "settled" } : {}),
     ...(thread.pinned ? { pinnedAt: thread.updatedAt || "pinned" } : {}),
-    ...(thread.parentThreadId ? { lineage: { parentThreadId: thread.parentThreadId, rootThreadId: rootOfLinked(thread), relationshipToParent: thread.relationshipToParent ?? null } } : {}),
+    ...(thread.parentThreadId ? { lineage: { parentThreadId: thread.parentThreadId, relationshipToParent: thread.relationshipToParent ?? null } } : {}),
     pullRequests: (thread.pullRequests ?? []).map((pr) => ({ repository: pr.repository, number: pr.number, url: pr.url, source: pr.source, ...(pr.state ? { snapshot: { state: pr.state } } : {}) })),
   }));
 }

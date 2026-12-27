@@ -138,10 +138,7 @@ manages that home as the account's own.
 1. It checks that launchd has the user's GUI domain (`launchctl print
    gui/<uid>`) and runs no `dev.hedge.*` job yet, and prints the macOS
    version, the chip, the developer tools, and where each tool is on the
-   runner's `PATH` and on the proof's `PATH`. It also prints what `get.sh`
-   reads to pick the builds for the chip: `uname -m`, `sysctl -n` for
-   `sysctl.proc_translated`, `hw.optional.arm64` and a name that does not
-   exist, and the `git` in the folder that `xcode-select -p` names.
+   runner's `PATH` and on the proof's `PATH`.
 2. It serves `get.sh` and the engine from `HEDGE_PROOF_ENGINE` at
    `HEDGE_PROOF_COMMIT` (the repo's `HEAD` by default). CI passes the pull
    request's head commit.

@@ -425,17 +425,6 @@ for tool in gh bun git curl claude codex t3 brew node python3; do
 done
 [ -z "$(PATH=$base_path command -v gh)" ] || die "the proof's PATH holds a gh, so get.sh would not install its own."
 note "the proof's PATH has no gh, so get.sh installs gh from its pinned release"
-say "What get.sh reads to pick the builds"
-note "uname -m: $(uname -m)"
-for name in sysctl.proc_translated hw.optional.arm64 hedge.proof.unknown; do
-  set +e
-  value=$(sysctl -n "$name" 2>"$work/sysctl.err")
-  code=$?
-  set -e
-  note "sysctl -n $name: exit $code, out '${value}', err '$(cat "$work/sysctl.err")'"
-done
-developer=$(xcode-select -p 2>/dev/null || true)
-note "\$(xcode-select -p)/usr/bin/git --version: $([ -n "$developer" ] && "$developer/usr/bin/git" --version 2>&1 || echo 'no developer folder')"
 
 mkdir -p "$github/remotes/hedge-proof" "$work/tmp"
 for file in calls.log keys-authentication keys-signing; do : >"$github/$file"; done

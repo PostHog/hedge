@@ -306,6 +306,20 @@ await auditSource({
     expect(readdirSync(tmpRoot)).toEqual([]);
   });
 
+  test("says which signal ended the audit when the host stays alive", async () => {
+    const claude = fakeClaude([{ reply: { hang: true } }]);
+    const stayAlive = () => {};
+    process.on("SIGTERM", stayAlive);
+    try {
+      const pending = auditSource(oneFile(), options(claude.bin));
+      await claude.started();
+      process.emit("SIGTERM", "SIGTERM");
+      expect(await pending).toMatchObject({ outcome: "incomplete", reason: expect.stringContaining("the audit was interrupted by SIGTERM") });
+    } finally {
+      process.off("SIGTERM", stayAlive);
+    }
+  });
+
   test("reports a sanitized diagnostic on stderr when SIGTERM cleanup cannot remove the temp directory", async () => {
     const claude = fakeClaude([{ reply: { hang: true } }]);
     const fifo = join(claude.dir, "alive.1");
