@@ -29,15 +29,22 @@ show_pid() {
   printf 'pid %s, %s, in %s: %s' "$1" "$(age "$(ps -o etimes= -p "$1" | tr -d ' ')")" "$(readlink "/proc/$1/cwd" || true)" "$(ps -o args= -p "$1" | cut -c1-200)"
 }
 
+# Sets started to the kernel's start time of a process, which tells it from a later one with the same id.
 job_runs() {
-  stat=''
+  started='' stat=''
   { read -r stat < "/proc/$1/stat"; } 2>/dev/null || return 1
-  case "${stat##*) }" in Z*|X*) return 1 ;; esac
+  # shellcheck disable=SC2086 # split into fields on purpose
+  set -- ${stat##*) }
+  case "$1" in Z|X) return 1 ;; esac
+  shift 19
+  started=$1
 }
 
 # A job that replaces its own process can close the slot's lock file, as Bun's process.execve does in every hedge command.
 hold_slot_while_job_runs() {
-  ( ( trap '' HUP INT TERM; while job_runs $$; do sleep 1 9>&-; done ) </dev/null >/dev/null 2>&1 & )
+  job_runs $$
+  job_started=$started
+  ( ( trap '' HUP INT TERM; while job_runs $$ && [ "$started" = "$job_started" ]; do sleep 1 9>&-; done ) </dev/null >/dev/null 2>&1 & )
 }
 
 queue_place() {
