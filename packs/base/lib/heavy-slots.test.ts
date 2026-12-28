@@ -129,6 +129,25 @@ onLinux("names a process that still holds a slot after the job that started it e
   }
 });
 
+onLinux("keeps the slot of a job that replaces its own process and closes its files, as every hedge command does", async () => {
+  const box = machine();
+  const command = join(box.bin, "becomes.ts");
+  writeFileSync(command, `import { become } from ${JSON.stringify(join(import.meta.dir, "../../../src/runner/become.ts"))};\nawait become(["sh", "-c", "echo ready; exec tail -f /dev/null"], process.env);\n`);
+  try {
+    const job = box.start(["--", process.execPath, command]);
+    await job.out.until("ready\n");
+    const waiting = box.start(["--", "sh", "-c", "echo next"]);
+    await Promise.race([waiting.err.until("this job is number 1 of 1 in the queue"), waiting.out.until("next\n")]);
+    expect(waiting.out.text()).toBe("");
+    expect(await box.holders()).toMatch(new RegExp(`^${host()}  slot 1: pid ${job.child.pid}, ${age}, in ${box.folder}: ${process.execPath} ${command}\nWaiting, oldest first:\n`));
+    process.kill(job.child.pid, "SIGTERM");
+    await waiting.out.until("next\n");
+    expect(await waiting.child.exited).toBe(0);
+  } finally {
+    await box.stopAll();
+  }
+});
+
 onLinux("forgets a waiting job that died without cleaning up, so the next job takes the free slot", async () => {
   const box = machine();
   try {
