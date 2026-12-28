@@ -29,6 +29,17 @@ show_pid() {
   printf 'pid %s, %s, in %s: %s' "$1" "$(age "$(ps -o etimes= -p "$1" | tr -d ' ')")" "$(readlink "/proc/$1/cwd" || true)" "$(ps -o args= -p "$1" | cut -c1-200)"
 }
 
+job_runs() {
+  stat=''
+  { read -r stat < "/proc/$1/stat"; } 2>/dev/null || return 1
+  case "${stat##*) }" in Z*|X*) return 1 ;; esac
+}
+
+# A job that replaces its own process can close the slot's lock file, as Bun's process.execve does in every hedge command.
+hold_slot_while_job_runs() {
+  ( ( trap '' HUP INT TERM; while job_runs $$; do sleep 1 9>&-; done ) </dev/null >/dev/null 2>&1 & )
+}
+
 queue_place() {
   ahead=0 queued=0
   for file in "$locks"/wait-*; do
@@ -62,7 +73,7 @@ describe_slots() {
       continue
     fi
     job=$(sed -n 's/^pid=//p' "$holder" 2>/dev/null || true)
-    if [ -n "$job" ] && [ "$(readlink "/proc/$job/fd/9" 2>/dev/null)" = "$locks/slot-$slot" ]; then
+    if [ -n "$job" ] && job_runs "$job"; then
       echo "  slot $slot: $(show_job "$holder")"
     else
       top=$(lock_holders "$slot" | awk 'NF { parent[$1] = $2; order[++n] = $1 } END { for (i = 1; i <= n; i++) if (!(parent[order[i]] in parent)) { print order[i]; exit } }')
@@ -168,6 +179,7 @@ run_in_slot() {
   exec 8>&-
   trap - EXIT INT TERM
   echo "Hedge heavy: runs in slot $slot after $(age $(($(date +%s) - queued_at))) in the queue." >&2
+  hold_slot_while_job_runs
   exec systemd-run --user --scope --quiet --collect ${unit:+--unit="$unit"} --slice=hedge-heavy.slice -- "$@"
 }
 
