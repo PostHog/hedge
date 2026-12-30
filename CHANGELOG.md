@@ -6,6 +6,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Mode full takes the user's own request for another review round
+
+- When `hedge proof review` refuses past the cap in mode full, it still says to
+  ask the user nothing unprompted. It now adds that when the user asks for
+  another round, the agent confirms it with the "Run one more round" card and
+  passes the answer to `--override`, as `hedge proof review --help` says.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or
