@@ -21,7 +21,7 @@ const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts\n";
 const spent = "The review budget of 2 reads at review level low is spent";
 const closingSpent = "No closing read runs: this PR's one closing read is spent";
 const endWithoutUser = "When a blocker stays open, end the PR without the user: close it with a comment that names each open blocker, keep its branch, and file a follow-up issue";
-const askNothing = "Ask the user nothing: no round card, no override card, no question.";
+const askNothing = 'Ask the user nothing unprompted: no round card, no override card, no question. Only when the user asks for another round, confirm it with the "Run one more round" card that hedge proof review --help describes, and pass their answer to --override.';
 const capCard = "Question: \"Run one more review round?";
 const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
 const gate = (pr: Checkout) => pr.hedge("gate").then((run) => run.output, (error: Error) => error.message);
@@ -524,6 +524,7 @@ test.each([
 
   expect(refused).toContain(`No closing read runs: ${why}`);
   expect(refused).toContain(endWithoutUser);
+  expect(refused).toContain(askNothing);
   expect(refused).not.toContain(capCard);
 });
 
