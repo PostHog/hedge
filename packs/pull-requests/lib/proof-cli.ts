@@ -87,8 +87,8 @@ approval or a HOLD spends the attempt, whatever its reason says. Only the first 
 decision, which Hedge records as it votes, allows one correction. Commit it on top of the rejected patch in the
 same mode. Rerun the same command with the original base. Both reviewers must verify the full patch against the
 original evidence and the objection. Any other verdict on the correction ends the read.
-A new thread still needs its own answer at the gate. If a blocker remains,
-Auto holds the PR and reports it. Full closes it and files a follow-up to reopen it.
+A new thread still needs its own answer at the gate. If a blocker remains, both modes leave the PR open and report
+it. In Full, ask the user how to proceed.
 Only the user's --override runs another ordinary read past the cap, or a later round with --scope full: in mode supervised, when hedge
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
