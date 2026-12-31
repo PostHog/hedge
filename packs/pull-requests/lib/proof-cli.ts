@@ -9,11 +9,11 @@ import { fold, gateEngineVersion, keptOwed, refText, tierOf, usersAcceptance, th
 import { LedgerUnavailable } from "./decision-store.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, rememberingThreads, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
-import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
+import { ciOf, pullSnapshot, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, verifyRow, type Family, type Usage } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
-import { requireMutationSweep } from "./proof-mutation-sweep.ts";
+import { mutationSweepReason, requireMutationSweep } from "./proof-mutation-sweep.ts";
 import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
 import { displayLine, recordCaption, recordLines } from "./proof-display.ts";
@@ -389,11 +389,13 @@ ${earlierHelp}`,
     },
   },
   level: {
-    usage: "level | level set <low|medium|high> (--reason <why> | --message <id> [--thread <id>])",
+    usage: "level [--prerequisites] | level set <low|medium|high> (--reason <why> | --message <id> [--thread <id>])",
     summary: `Print the PR's review level: "Review level: <level> (<source>)". hedge derives it from the merge-risk callout of
 the PR body: high when the grade is high or the Tier is critical, low when the grade is low or none and the Tier is
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
-until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
+until it is graded; exit 1. Before the first read, --prerequisites also lists the recorded proof kinds, the risk
+callout status, and whether the first final read needs a mutation sweep. It does not start a review or judge.
+level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised only the user
 changes the derived level: ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
 of their answer with --message, and --thread when they answered in another thread. Use owner/repo#n in plain text or as
@@ -406,13 +408,19 @@ Before the first read, while the decision ledger cannot be read, hedge cannot re
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
 before and after it records the level; run hedge proof gate and hedge proof receipt again.`,
-    examples: ["hedge proof level", "hedge proof level set low --reason 'one typo in the docs'"],
-    options: ["--reason", "--message", "--thread"],
-    run: async ({ options, files }, identity, context) => {
+    examples: ["hedge proof level --prerequisites", "hedge proof level set low --reason 'one typo in the docs'"],
+    options: ["--reason", "--message", "--thread"], flags: ["--prerequisites"],
+    run: async ({ options, files, flags }, identity, context) => {
       const head = identity();
-      if (files.length) return setLevel(head, files, options, context);
-      const level = await levelAt(head, context);
+      const prerequisites = flags.has("--prerequisites");
+      if (files.length) {
+        if (prerequisites) throw usageError("level", "Use --prerequisites without set");
+        return setLevel(head, files, options, context);
+      }
+      const read = pullSnapshot(head, context.run);
+      const level = await levelAt(head, context, read);
       context.print(levelLine(level));
+      if (prerequisites) await printPrerequisites(head, context, level, "ungraded" in level ? undefined : read().body);
       return "ungraded" in level ? 1 : 0;
     },
   },
@@ -952,9 +960,9 @@ async function isDanger(body: string, head: ProofIdentity, context: CommandConte
 
 const limitsOf = ({ level, danger }: GradedLevel) => ({ level, ...danger ? { danger } : {} });
 
-async function levelAt(head: ProofIdentity, context: CommandContext): Promise<ReviewLevel> {
+async function levelAt(head: ProofIdentity, context: CommandContext, read = () => readPullRequest(head, context.run)): Promise<ReviewLevel> {
   let body: string | Error;
-  try { body = readPullRequest(head, context.run).body; } catch (error) { body = error as Error; }
+  try { body = read().body; } catch (error) { body = error as Error; }
   if (body instanceof Error) return { ungraded: `the PR body cannot be read (${body.message})` };
   const pin = await pinnedLevel(context.home, head);
   const decisions = pin ? [] : await readDecisions(ledgerOf(context));
@@ -962,6 +970,15 @@ async function levelAt(head: ProofIdentity, context: CommandContext): Promise<Re
   if (level && !pin && !("ungraded" in level) && await isDanger(body, head, context)) return { ...level, danger: true };
   if (level) return level;
   throw new Error(`hedge cannot read the decision ledger (${(decisions as { unreachable: string }).unreachable}), so it cannot tell whether a level is set for ${refText(head)}. Run this command again once the ledger can be read`);
+}
+
+async function printPrerequisites(head: ProofIdentity, { home, print }: CommandContext, level: ReviewLevel, body: string | undefined) {
+  const owed = await readOwed(home, head);
+  const sweep = mutationSweepReason(gradeOf(body));
+  print("Review prerequisites");
+  print(`- Owed proofs: ${owed?.none ? "declared none" : owed?.kinds.join(", ") || "run hedge proof require"}`);
+  print(`- Merge-risk callout: ${"ungraded" in level ? level.ungraded : "grade and Tier recorded"}`);
+  print(`- Mutation sweep: ${body === undefined ? "grade the PR to check" : sweep ? `required before the first final read for production hunks outside live-run coverage (${sweep})` : "not required"}`);
 }
 
 async function gradedLevel(head: ProofIdentity, context: CommandContext): Promise<GradedLevel> {

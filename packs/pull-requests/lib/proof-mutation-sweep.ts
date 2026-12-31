@@ -17,7 +17,7 @@ const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 const verdicts = [["killed ", /^(\d+) by +\S/], ["equivalent ", /^(\d+) because +\S/]] as const;
 
 export async function requireMutationSweep(home: string, head: ProofIdentity, run: Run, env: Env, body?: string) {
-  const reason = sweepReason(gradeOf(body ?? readPullRequest(head, run).body));
+  const reason = mutationSweepReason(gradeOf(body ?? readPullRequest(head, run).body));
   if (!reason) return;
   const excluded = excludedPaths(head.repository, env);
   const leftToLiveRun = excluded !== undefined && Boolean((await readOwed(home, head))?.kinds.includes("live-run"));
@@ -48,7 +48,7 @@ ${hunkList(uncovered)}${skipped.length ? `Hunks ${liveRunCovered}:\n${hunkList(s
 }
 
 export const liveRunCoverage = (head: ProofIdentity, run: Run, env: Env) => (body: string): SweepExclusion | undefined => {
-  const excluded = sweepReason(gradeOf(body)) ? excludedPaths(head.repository, env) : undefined;
+  const excluded = mutationSweepReason(gradeOf(body)) ? excludedPaths(head.repository, env) : undefined;
   if (!excluded) return undefined;
   try {
     const hunks = changedHunks(head, run).filter(({ path }) => excluded(path)).map(hunkName);
@@ -65,7 +65,7 @@ function excludedPaths(repository: string, env: Env) {
   return globs.length ? (path: string) => globs.some((glob) => glob.match(path)) : undefined;
 }
 
-function sweepReason({ tier, oneWay }: Grade) {
+export function mutationSweepReason({ tier, oneWay }: Grade) {
   const critical = tier === "critical";
   if (critical && oneWay) return "critical and a one-way door";
   return critical ? "critical" : oneWay ? "a one-way door" : undefined;
