@@ -14,9 +14,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   some verdict lines did not count.
 - Full mode leaves a pull request open when review cannot continue at the
   cap. The user can decide how to proceed from the existing pull request.
-- The review carry check handles literal pushes followed by supported Git
-  reads. The ledger guard accepts standalone `sed` commands that print
-  numbered lines from literal paths.
+- The review carry check handles pushes with an explicit destination branch
+  followed by supported Git reads.
 - A denied shell call says that no part ran. Broad process-match refusals
   point to a PID-specific retry, and T3 merge refusals name missing or invalid
   target fields.

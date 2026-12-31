@@ -113,8 +113,8 @@ describe("a push to a pull request past its review budget", () => {
     await fresh();
     const commands = [
       "git push -u origin HEAD:refs/heads/feature 2>&1 | tail -1; git rev-parse HEAD",
-      "git --no-pager rev-parse --verify HEAD && git push origin feature && git status --short",
-      "git push origin feature; git log --oneline -1; git diff --stat",
+      "git --no-pager rev-parse --verify HEAD && git push origin feature:refs/heads/feature && git status --short",
+      "git push origin feature:refs/heads/feature; git log --oneline -1; git diff --stat",
     ];
     for (const command of commands) expect(await refusal(pr, command)).toBeUndefined();
     await pr.commit("feature.txt", "greet each member\n");
@@ -129,6 +129,8 @@ describe("a push to a pull request past its review budget", () => {
     await fresh();
     for (const command of [
       "git push origin; git rev-parse HEAD",
+      "git push origin feature; git rev-parse HEAD",
+      "git push origin feature:feature; git rev-parse HEAD",
       "git push origin $BRANCH; git rev-parse HEAD",
       "git push origin HEAD:refs/heads/feature & git status",
       "git push origin HEAD:refs/heads/feature | git status",
