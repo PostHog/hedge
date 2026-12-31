@@ -1284,6 +1284,8 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
   const owed = await readOwed(home, head);
   const settled = (await reviewRecords(home, head)).filter((review) => review.responses).map((review) => `${review.label}:\n${review.responses!.trim()}`).join("\n\n");
   const { files: changedFiles, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
+  const secret = changedFiles.map((file) => secretKinds(file)[0]).find(Boolean);
+  if (secret) throw new Error(`A changed path matches the secret guard (${secret}). Remove the credential from the path before running the review again.`);
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
   const input = {

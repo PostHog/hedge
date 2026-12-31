@@ -56,6 +56,19 @@ test("each panel lens gets the marked diff, and lens anchors on the marked line 
   expect(existsSync(join(pr.pullRequest, "reviews/1/anchors.md"))).toBe(false);
 });
 
+test("a panel stops before saving prompts with a credential-shaped path", async () => {
+  const pr = await checkout();
+  await pr.commit(`notes-${fakeToken}.txt`, "notes\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewer = fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\n");
+
+  const error = await pr.hedge("review").then(() => "", (error: Error) => error.message);
+  expect(error).toContain("A changed path matches the secret guard (GitHub token)");
+  expect(error).not.toContain(fakeToken);
+  expect(existsSync(join(pr.pullRequest, "reviews/1/lenses"))).toBe(false);
+  expect(reviewer.prompts()).toEqual([]);
+});
+
 test("the judge gets the marked diff", async () => {
   const pr = await tokenCheckout();
   await reviewHead(pr);

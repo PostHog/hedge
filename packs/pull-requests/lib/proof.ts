@@ -264,7 +264,7 @@ const roundCard = (identity: ProofIdentity, lead: string) => `Question: "${round
 const askUser = (identity: ProofIdentity, { lead, next }: Stop) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. ${roundCard(identity, lead)} When they choose "${stopOption}": ${next}`;
 const capReached = (identity: ProofIdentity, { lead, next }: Stop, mode: Mode) => `${lead} No agent read runs past the cap in mode ${mode} (hedge mode show). ${next} Do not ask the user for another round: a refusal at the cap is a stop, and an open blocker holds the merge. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. ${roundCard(identity, lead)}`;
 export const closingStop = (mode: "auto" | "full") => mode === "full"
-  ? "Leave the PR open, report what still holds it, and ask the user how to proceed."
+  ? "If the PR is still held, leave it open, report what holds it, and ask the user how to proceed."
   : "Hold the PR and report the blocker. Do not ask for another round.";
 
 type Council = { approved?: string[]; correctable?: string; correction?: string; mode: "auto" | "full"; digests: string[] };

@@ -20,7 +20,7 @@ const correctable = (objection: string) => JSON.stringify({ decision: "CORRECTAB
 const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts\n";
 const spent = "The review budget of 2 reads at review level low is spent";
 const closingSpent = "No closing read runs: this PR's one closing read is spent";
-const fullHandback = "Leave the PR open, report what still holds it, and ask the user how to proceed.";
+const fullHandback = "If the PR is still held, leave it open, report what holds it, and ask the user how to proceed.";
 const capCard = "Question: \"Run one more review round?";
 const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
 const gate = (pr: Checkout) => pr.hedge("gate").then((run) => run.output, (error: Error) => error.message);
