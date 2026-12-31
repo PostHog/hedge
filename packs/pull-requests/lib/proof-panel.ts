@@ -14,7 +14,7 @@ import type { ReviewLevel } from "./review-level.ts";
 type Lane = "review" | "fresh-eyes" | "security" | "anti-overengineering";
 type LensSpec = { title: string; lane: Lane; context: boolean };
 export type Lens = { name: string; title: string; family?: Family; row: ModelRow; security: boolean; pinned?: boolean; text: string; knowledge: string; context: boolean };
-export type BriefInput = { title: string; body: string; base: string; from: string; commit: string; diff: string; diffFile: string; note: string; settled: string; owed: string; rubric: string };
+export type BriefInput = { title: string; body: string; base: string; from: string; commit: string; diff: string; diffFile: string; changedFiles: string[]; note: string; settled: string; owed: string; rubric: string };
 export type Cast = { family?: Family; model: string; row: ModelRow; security?: true; pinned?: true };
 export type Plan = { lenses: ({ name: string; title: string } & Cast)[]; changedFiles: string[]; from?: string; cwd: string; readable: string[]; level?: ReviewLevel; arguments?: string[] };
 type LensStatus = { state: "queued" | "running" | "done" | "failed"; attempts: number; startedAt?: string; finishedAt?: string; cause?: string; usage?: Usage };
@@ -79,13 +79,14 @@ export function lensBrief(lens: Lens, input: BriefInput) {
   const fromDescription = "see the PR description";
   const fills: Record<string, string> = {
     goal: input.title, "the PRs below this one, or none": fromDescription, base: input.base, sha: input.commit,
+    "the exact changed paths": input.changedFiles.map((file) => JSON.stringify(file).replaceAll("<", "\\u003c")).join("\n"),
     "ledger entries that are fixed, rejected, or decided": input.settled || "none",
     "each Complexity reason of the spec the change builds, or none": fromDescription, "approach, or none": fromDescription,
     hunks: "not marked; read the whole diff", "current body, without its merge-risk callout": capped(withoutRiskCallout(input.body), 20_000),
     "the owed kinds": input.owed, "accessible capture links or proof paths, tested commits, and gaps": "the proof links in the PR description",
     "lens name and hunting grounds": `${lens.title}\n\n${lens.text}`, "the repo knowledge for this lens, or nothing": lens.knowledge,
   };
-  const required = ["goal", "lens name and hunting grounds", ...(lens.context ? ["current body, without its merge-risk callout"] : [])];
+  const required = ["goal", "the exact changed paths", "lens name and hunting grounds", ...(lens.context ? ["current body, without its merge-risk callout"] : [])];
   const diffLine = /^<output of git diff[^\n]*$/m;
   if (!diffLine.test(brief)) throw briefDrift("<output of git diff ...>");
   const marker = "\u0000diff\u0000";

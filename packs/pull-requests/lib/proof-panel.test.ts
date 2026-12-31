@@ -39,6 +39,27 @@ test("hedge proof review --lens runs each lens on its lane's family, and the jud
   expect(judge.prompts()[0]).toMatch(/captured by hedge">\n## Fresh eyes lens/);
 });
 
+test("every lens gets the exact changed paths even when similar files sit together", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet\n");
+  mkdirSync(join(pr.repository, "records"));
+  await pr.commit("records/one.json", "{}\n");
+  await pr.commit("records/two.json", "{}\n");
+  await pr.hedge("require", "--none", "--reason", "fixture only");
+  const reviewer = fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.txt, records/*.json\n");
+
+  await pr.hedge("review", "--lens", "correctness", "--lens", "sweep");
+
+  expect((await pr.hedge("review", "--wait")).code).toBe(1);
+  expect((await pr.hedge("show")).output).toContain("COVERED misses records/one.json, records/two.json");
+  reviewer.answer("FINDINGS:\n(none)\nCOVERED:\nfeature.txt\nrecords/one.json\nrecords/two.json\n");
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  for (const prompt of reviewer.prompts()) {
+    expect(prompt).toContain('<changed-paths>\n"feature.txt"\n"records/one.json"\n"records/two.json"\n</changed-paths>');
+  }
+});
+
 test("the sweep lens reads the other lenses' findings once they finish, and hedge flags a finding whose anchor is not in the diff", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet the new member\n");

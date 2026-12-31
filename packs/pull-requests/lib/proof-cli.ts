@@ -1270,7 +1270,7 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
   const input = {
-    title: pr.title, body: pr.body, base: pr.baseRefName, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), settled,
+    title: pr.title, body: pr.body, base: pr.baseRefName, from, commit: head.commit, diff, diffFile, changedFiles, note: leftOutNote(leftOut), settled,
     owed: owed?.none ? `none (${owed.none.reason})` : owed?.kinds.join(", ") || "none recorded", rubric,
   };
   const rules = reviewRules(changedFiles, baseTip(head, run), run);

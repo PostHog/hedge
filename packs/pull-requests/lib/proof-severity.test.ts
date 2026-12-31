@@ -5,7 +5,7 @@ import { reviewPrompt, type ReviewInput } from "./proof-review.ts";
 import type { ModelRow } from "../../base/lib/models.ts";
 
 const review: ReviewInput = { scope: "full", from: "a", commit: "b", diff: "", diffFile: "diff.patch", crossFamily: true, title: "Greet members", body: "", rubric: "", references: [], reviewRules: "" };
-const brief: BriefInput = { title: "Greet members", body: "", base: "main", from: "a", commit: "b", diff: "", diffFile: "diff.patch", note: "", settled: "", owed: "none", rubric: "" };
+const brief: BriefInput = { title: "Greet members", body: "", base: "main", from: "a", commit: "b", diff: "", diffFile: "diff.patch", changedFiles: [], note: "", settled: "", owed: "none", rubric: "" };
 const judged: JudgeInput = { cwd: ".", from: "a", commit: "b", diff: "", crossFamily: true, ci: { state: "green", detail: "" }, owed: { kinds: [] }, ledger: [], evidence: [], reviews: [], rubric: "", references: [] };
 
 const reviewRow: ModelRow = { role: "review", work: "Review", provider: "codex", model: "review-model", effort: "high" };
