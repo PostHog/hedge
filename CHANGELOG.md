@@ -6,6 +6,21 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Clearer review and shell guard refusals
+
+- Each panel lens gets the exact changed paths. Run `hedge proof level
+  --prerequisites` before the first read to see owed proofs, the risk callout,
+  and whether a mutation sweep is required. The sweep refusal explains why
+  some verdict lines did not count.
+- Full mode leaves a pull request open when review cannot continue at the
+  cap. The user can decide how to proceed from the existing pull request.
+- The review carry check handles literal pushes followed by supported Git
+  reads. The ledger guard accepts standalone `sed` commands that print
+  numbered lines from literal paths.
+- A denied shell call says that no part ran. Broad process-match refusals
+  point to a PID-specific retry, and T3 merge refusals name missing or invalid
+  target fields.
+
 ### A merged PR keeps its proof receipt
 
 - `hedge proof receipt`, with or without `--body-only`, `--github` or
