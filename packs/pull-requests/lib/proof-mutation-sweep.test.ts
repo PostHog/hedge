@@ -76,13 +76,16 @@ test("the first final read of a critical PR names each changed production hunk t
   const typed = join(pr.home, "typed.txt");
   writeFileSync(typed, "killed shared.txt:2 by shared.test.ts\n");
   expect((await pr.hedge("save", "--kind", "mutation-sweep", typed)).code).toBe(0);
-  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", `killed ${quoted}:1 by send.test.ts`, "equivalent names.txt:3 because the name is only shown", `killed ${spaced}:1 by lead.test.ts`, "killed lineup.txt:5 by roster.test.ts", "killed crlf.txt:1 by retries 503:2 by timeout", "killed palette.txt:3 by colors.test.ts", "killed link.txt:1 by link.test.ts", "killed wire.txt:2 by wire.test.ts", `killed ${colon}:1 by policy.test.ts`, `killed ${odd}:1 by odd.test.ts`, "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2 (no test named)")).code).toBe(0);
+  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", `killed ${quoted}:1 by send.test.ts`, "equivalent names.txt:3 because the name is only shown", `killed ${spaced}:1 by lead.test.ts`, "killed lineup.txt:5 by roster.test.ts", "killed crlf.txt:1 by retries 503:2 by timeout", "killed palette.txt:3 by colors.test.ts", "killed link.txt:1 by link.test.ts", "killed wire.txt:2 by wire.test.ts", `killed ${colon}:1 by policy.test.ts`, `killed ${odd}:1 by odd.test.ts`, "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2 (no test named)", "killed mutant-021 shared.txt:2 by shared.test.ts")).code).toBe(0);
   const asked = reviewer.prompts().length;
 
   const refusal = await refused(finalRead(pr, reviewed));
 
   expect(refusal).toContain("example/product#42 is critical, so its first final read needs mutation-sweep evidence");
   expect(refusal).toContain(`No killed mutant covers:\n- lineup.txt:2\n- policy:1\n- ${colon}:1\n- shared.txt:2\nMutate each hunk`);
+  // The named policy path also has a prefix that matches another changed path.
+  expect(refusal).toContain("Ignored 3 verdict lines that did not match exactly one changed production path.");
+  expect(refusal).toContain("Put the path immediately after the verdict.");
   expect(refusal).toContain("hedge proof run --kind mutation-sweep -- <your sweep command>");
   expect(await refused(pr.hedge("review-start", "--scope", "final", "--base", reviewed))).toBe(refusal);
   expect(reviewer.prompts().length).toBe(asked);
